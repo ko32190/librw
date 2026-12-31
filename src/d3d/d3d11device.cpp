@@ -10,6 +10,12 @@
 #include "rwd3d11.h"
 #include <d3d11_1.h>
 #include <dxgi1_6.h>
+#ifdef RW_D3D12
+#include "d3d12gpu.h"
+#define APINAME "Direct3D 12"
+#else
+#define APINAME "Direct3D 11"
+#endif
 
 #define NUMFANTRIANGLES 10000
 #define NUMSMALLCONSTANTS 48
@@ -35,7 +41,7 @@ assign(T *&slot, T *p)
 }
 
 static void
-checkDevice(ID3D11Device *device, HRESULT hr)
+checkDevice(GpuDevice *device, HRESULT hr)
 {
 	char msg[200];
 	if(hr != DXGI_ERROR_DEVICE_REMOVED && hr != DXGI_ERROR_DEVICE_RESET &&
@@ -46,7 +52,7 @@ checkDevice(ID3D11Device *device, HRESULT hr)
 	sprintf(msg, "The graphics card or its driver has stopped working (0x%08lX, reason 0x%08lX).\nPlease start the game again.",
 		(unsigned long)hr, (unsigned long)device->GetDeviceRemovedReason());
 	fprintf(stderr, "%s\n", msg);
-	MessageBoxA(NULL, msg, "Direct3D 11", MB_OK | MB_ICONERROR | MB_TOPMOST);
+	MessageBoxA(NULL, msg, APINAME, MB_OK | MB_ICONERROR | MB_TOPMOST);
 	ExitProcess(1);
 }
 
@@ -183,7 +189,11 @@ convertPixel(D3DFORMAT format, const BYTE *p)
 // Markers for debuggers like RenderDoc
 //
 
+#ifdef RW_D3D12
+static GpuContext *annotation;
+#else
 static ID3DUserDefinedAnnotation *annotation;
+#endif
 
 int WINAPI
 D3DPERF_BeginEvent(D3DCOLOR, LPCWSTR name)
@@ -526,7 +536,7 @@ createTexture(IDirect3DTexture9 *tex)
 }
 
 // Get everything to the graphics card
-ID3D11ShaderResourceView*
+GpuTextureView*
 IDirect3DTexture9::prepare(void)
 {
 	UINT i;
@@ -761,7 +771,7 @@ IDirect3DDevice9::CreateVertexDeclaration(const D3DVERTEXELEMENT9 *elements, IDi
 	return D3D_OK;
 }
 
-ID3D11InputLayout*
+GpuInputLayout*
 IDirect3DVertexDeclaration9::getLayout(IDirect3DVertexShader9 *shader)
 {
 	static const DXGI_FORMAT formats[] = {
@@ -819,7 +829,7 @@ IDirect3DVertexDeclaration9::getLayout(IDirect3DVertexShader9 *shader)
 	shader->use();
 	l->layout = NULL;
 	if(FAILED(device->device->CreateInputLayout(desc, shader->numInputs, shader->code, shader->codeSize, &l->layout))){
-		fprintf(stderr, "D3D11: CreateInputLayout failed\n");
+		fprintf(stderr, APINAME ": CreateInputLayout failed\n");
 		l->layout = NULL;
 	}
 	l->next = layouts;
@@ -839,10 +849,16 @@ complain(HRESULT hr)
 	if(done)
 		return;
 	done = true;
+#ifdef RW_D3D12
+	sprintf(msg, "Couldn't start Direct3D 12 (0x%08lX).\n"
+		"It needs Windows 10 or newer, and a graphics card and driver for Direct3D 12.\n"
+		"The Direct3D 11 or Direct3D 9 version may work.", (unsigned long)hr);
+#else
 	sprintf(msg, "Couldn't start Direct3D 11 (0x%08lX).\n"
 		"It needs Windows 8 or newer, and a graphics card and driver for Direct3D 10 or 11.", (unsigned long)hr);
+#endif
 	fprintf(stderr, "%s\n", msg);
-	MessageBoxA(NULL, msg, "Direct3D 11", MB_OK | MB_ICONERROR);
+	MessageBoxA(NULL, msg, APINAME, MB_OK | MB_ICONERROR);
 }
 
 IDirect3D9*
@@ -895,7 +911,7 @@ Direct3DCreate9(UINT)
 	}
 	if(n == 0){
 		// e.g. some remote desktops. An empty name is the primary monitor
-		strcpy(d3d->adapters[0].description, "Direct3D 11");
+		strcpy(d3d->adapters[0].description, APINAME);
 		n = 1;
 	}
 	d3d->numAdapters = n;
@@ -921,7 +937,9 @@ IDirect3D9::closeAdapter(void)
 bool
 IDirect3D9::openAdapter(UINT adapter)
 {
+#ifndef RW_D3D12
 	static const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 };
+#endif
 	IDXGIFactory1 *factory1;
 	IDXGIAdapter1 *dxgiAdapter;
 	D3D_FEATURE_LEVEL level;
@@ -949,6 +967,18 @@ IDirect3D9::openAdapter(UINT adapter)
 		return false;
 	}
 
+#ifdef RW_D3D12
+#ifdef DEBUG
+	hr = GpuDevice::create(dxgiAdapter, true, &device);
+#else
+	hr = GpuDevice::create(dxgiAdapter, false, &device);
+#endif
+	if(SUCCEEDED(hr)){
+		context = device;	// it's both
+		context->AddRef();
+		level = device->GetFeatureLevel();
+	}
+#else
 	UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
 #ifdef DEBUG
 	// only there if the graphics tools of Windows are installed
@@ -958,6 +988,7 @@ IDirect3D9::openAdapter(UINT adapter)
 #endif
 	hr = D3D11CreateDevice(dxgiAdapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, flags,
 		levels, ARRAYSIZE(levels), D3D11_SDK_VERSION, &device, &level, &context);
+#endif
 	dxgiAdapter->Release();
 	if(FAILED(hr)){
 		complain(hr);
@@ -1161,8 +1192,13 @@ IDirect3D9::CreateDevice(UINT adapter, D3DDEVTYPE, HWND focus, DWORD, D3DPRESENT
 		return D3DERR_NOTAVAILABLE;
 	}
 	safeRelease(annotation);
+#ifdef RW_D3D12
+	annotation = context;
+	annotation->AddRef();
+#else
 	if(FAILED(context->QueryInterface(__uuidof(ID3DUserDefinedAnnotation), (void**)&annotation)))
 		annotation = NULL;	// Windows 7
+#endif
 	*out = dev;
 	return D3D_OK;
 }
@@ -1181,11 +1217,11 @@ namespace present {
 }
 }
 
-static ID3D11Buffer*
-createConstantBuffer(ID3D11Device *device, UINT registers)
+static GpuBuffer*
+createConstantBuffer(GpuDevice *device, UINT registers)
 {
 	D3D11_BUFFER_DESC desc;
-	ID3D11Buffer *buffer = NULL;
+	GpuBuffer *buffer = NULL;
 	memset(&desc, 0, sizeof(desc));
 	desc.ByteWidth = registers*16;
 	desc.Usage = D3D11_USAGE_DYNAMIC;
@@ -1196,12 +1232,12 @@ createConstantBuffer(ID3D11Device *device, UINT registers)
 	return buffer;
 }
 
-static ID3D11Buffer*
-createStaticBuffer(ID3D11Device *device, const void *data, UINT size, UINT bind)
+static GpuBuffer*
+createStaticBuffer(GpuDevice *device, const void *data, UINT size, UINT bind)
 {
 	D3D11_BUFFER_DESC desc;
 	D3D11_SUBRESOURCE_DATA init;
-	ID3D11Buffer *buffer = NULL;
+	GpuBuffer *buffer = NULL;
 	memset(&desc, 0, sizeof(desc));
 	memset(&init, 0, sizeof(init));
 	desc.ByteWidth = size;
@@ -1242,7 +1278,7 @@ IDirect3DDevice9::init(void)
 	// What shaders get when there's no texture
 	D3D11_TEXTURE2D_DESC desc;
 	D3D11_SUBRESOURCE_DATA init;
-	ID3D11Texture2D *tex;
+	GpuTexture *tex;
 	static const UINT black = 0xFF000000;
 	memset(&desc, 0, sizeof(desc));
 	memset(&init, 0, sizeof(init));
@@ -1472,12 +1508,16 @@ IDirect3DDevice9::createSwapChain(void)
 {
 	static const UINT effects[] = { DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_SWAP_EFFECT_DISCARD };
 	DXGI_SWAP_CHAIN_DESC1 desc;
-	IDXGIDevice *dxgiDevice;
-	IDXGIAdapter *dxgiAdapter;
 	IDXGIFactory2 *factory = NULL;
 	IDXGIFactory5 *factory5;
 	HRESULT hr = E_FAIL;
 
+#ifdef RW_D3D12
+	if(FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory2), (void**)&factory)))
+		factory = NULL;
+#else
+	IDXGIDevice *dxgiDevice;
+	IDXGIAdapter *dxgiAdapter;
 	if(SUCCEEDED(device->QueryInterface(__uuidof(IDXGIDevice), (void**)&dxgiDevice))){
 		if(SUCCEEDED(dxgiDevice->GetAdapter(&dxgiAdapter))){
 			if(FAILED(dxgiAdapter->GetParent(__uuidof(IDXGIFactory2), (void**)&factory)))
@@ -1486,6 +1526,7 @@ IDirect3DDevice9::createSwapChain(void)
 		}
 		dxgiDevice->Release();
 	}
+#endif
 	if(factory == NULL)
 		return false;
 
@@ -1498,6 +1539,13 @@ IDirect3DDevice9::createSwapChain(void)
 
 	for(UINT i = 0; i < ARRAYSIZE(effects); i++){
 		bool flip = effects[i] != DXGI_SWAP_EFFECT_DISCARD;
+#ifdef RW_D3D12
+		IUnknown *owner = device->queue;
+		if(!flip)
+			break;	// not possible with D3D12
+#else
+		IUnknown *owner = device;
+#endif
 		memset(&desc, 0, sizeof(desc));
 		desc.Width = present.BackBufferWidth;
 		desc.Height = present.BackBufferHeight;
@@ -1510,7 +1558,7 @@ IDirect3DDevice9::createSwapChain(void)
 		desc.AlphaMode = flip ? DXGI_ALPHA_MODE_IGNORE : DXGI_ALPHA_MODE_UNSPECIFIED;
 		allowTearing = flip && tearing;
 		desc.Flags = allowTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
-		hr = factory->CreateSwapChainForHwnd(device, window, &desc, NULL, NULL, &swapChain);
+		hr = factory->CreateSwapChainForHwnd(owner, window, &desc, NULL, NULL, &swapChain);
 		if(SUCCEEDED(hr) && swapHDR && !setHDRColorSpace(swapChain)){
 			// Windows would show it as an ordinary picture
 			destroySwapChain();
@@ -1527,7 +1575,7 @@ IDirect3DDevice9::createSwapChain(void)
 		factory->MakeWindowAssociation(window, DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER);
 	else{
 		checkDevice(device, hr);
-		fprintf(stderr, "D3D11: couldn't create a swap chain (0x%08lX)\n", (unsigned long)hr);
+		fprintf(stderr, APINAME ": couldn't create a swap chain (0x%08lX)\n", (unsigned long)hr);
 	}
 	factory->Release();
 	return swapChain != NULL;
@@ -1536,6 +1584,9 @@ IDirect3DDevice9::createSwapChain(void)
 void
 IDirect3DDevice9::destroySwapChain(void)
 {
+#ifdef RW_D3D12
+	context->waitIdle();
+#endif
 	safeRelease(swapChain);
 	// A window can only have one, and this one isn't gone before that
 	context->ClearState();
@@ -1545,7 +1596,7 @@ IDirect3DDevice9::destroySwapChain(void)
 HRESULT
 IDirect3DDevice9::Present(const RECT*, const RECT*, HWND, const RGNDATA*)
 {
-	ID3D11Texture2D *buffer;
+	GpuTexture *buffer;
 	HRESULT hr;
 
 	if(!present.Windowed && !lost){
@@ -1584,7 +1635,11 @@ IDirect3DDevice9::Present(const RECT*, const RECT*, HWND, const RGNDATA*)
 			return D3DERR_NOTAVAILABLE;
 	}
 
+#ifdef RW_D3D12
+	hr = context->getSwapChainBuffer(swapChain, &buffer);
+#else
 	hr = swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&buffer);
+#endif
 	if(FAILED(hr)){
 		checkDevice(device, hr);
 		return hr;
@@ -1598,6 +1653,9 @@ IDirect3DDevice9::Present(const RECT*, const RECT*, HWND, const RGNDATA*)
 		context->CopyResource(buffer, backBuffer->resource);
 	else
 		context->ResolveSubresource(buffer, 0, backBuffer->resource, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
+#ifdef RW_D3D12
+	context->finishFrame(buffer);
+#endif
 	buffer->Release();
 
 	UINT interval = 0;
@@ -1606,6 +1664,9 @@ IDirect3DDevice9::Present(const RECT*, const RECT*, HWND, const RGNDATA*)
 	else if(present.PresentationInterval != D3DPRESENT_INTERVAL_IMMEDIATE)
 		interval = 1;
 	hr = swapChain->Present(interval, interval == 0 && allowTearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
+#ifdef RW_D3D12
+	context->waitForFrames();
+#endif
 	if(FAILED(hr))
 		checkDevice(device, hr);
 	else if(hr == DXGI_STATUS_OCCLUDED)
@@ -1615,9 +1676,9 @@ IDirect3DDevice9::Present(const RECT*, const RECT*, HWND, const RGNDATA*)
 
 // The frame buffer has another format than the screen with HDR, so it can't be copied
 bool
-IDirect3DDevice9::drawToSwapChain(ID3D11Texture2D *buffer)
+IDirect3DDevice9::drawToSwapChain(GpuTexture *buffer)
 {
-	ID3D11RenderTargetView *rtv;
+	GpuTargetView *rtv;
 	IDirect3DSurface9 *src = backBuffer;
 	if(present.MultiSampleType != D3DMULTISAMPLE_NONE){
 		if(!getResolved(backBuffer))
@@ -1651,7 +1712,7 @@ IDirect3DDevice9::drawToSwapChain(ID3D11Texture2D *buffer)
 	context->PSSetShaderResources(0, 1, &src->srv);
 	context->Draw(3, 0);
 
-	ID3D11ShaderResourceView *none = NULL;
+	GpuTextureView *none = NULL;
 	context->PSSetShaderResources(0, 1, &none);
 	context->OMSetRenderTargets(0, NULL, NULL);
 	rtv->Release();
@@ -1703,6 +1764,9 @@ IDirect3DDevice9::Reset(D3DPRESENT_PARAMETERS *pp)
 		DXGI_SWAP_CHAIN_DESC1 desc;
 		swapChain->GetDesc1(&desc);
 		if(desc.Width != present.BackBufferWidth || desc.Height != present.BackBufferHeight){
+#ifdef RW_D3D12
+			context->waitIdle();
+#endif
 			HRESULT hr = swapChain->ResizeBuffers(0, present.BackBufferWidth, present.BackBufferHeight, DXGI_FORMAT_UNKNOWN, desc.Flags);
 			if(FAILED(hr)){
 				checkDevice(device, hr);
@@ -1989,7 +2053,7 @@ IDirect3DDevice9::StretchRect(IDirect3DSurface9 *src, const RECT *srcRect, IDire
 	if(resolve && whole)
 		context->ResolveSubresource(dst->resource, dst->level, src->resource, src->level, (DXGI_FORMAT)src->format);
 	else{
-		ID3D11Resource *from = src->resource;
+		GpuResource *from = src->resource;
 		UINT level = src->level;
 		if(resolve){
 			// can only be done for everything
@@ -2021,7 +2085,7 @@ IDirect3DDevice9::GetRenderTargetData(IDirect3DSurface9 *src, IDirect3DSurface9 
 {
 	D3D11_TEXTURE2D_DESC desc;
 	D3D11_MAPPED_SUBRESOURCE map;
-	ID3D11Texture2D *staging;
+	GpuTexture *staging;
 	HRESULT hr;
 
 	if(src->rtv == NULL || dst->data == NULL || src->desc.MultiSampleType != D3DMULTISAMPLE_NONE ||
@@ -2425,7 +2489,7 @@ getAlphaBlend(DWORD blend)
 	return (D3D11_BLEND)blend;
 }
 
-ID3D11BlendState*
+GpuBlendState*
 IDirect3DDevice9::getBlendState(bool enable, UINT writeMask)
 {
 	UINT key[4] = { writeMask | (hdr ? 0x100 : 0), 0, 0, 0 };
@@ -2434,11 +2498,11 @@ IDirect3DDevice9::getBlendState(bool enable, UINT writeMask)
 		key[2] = states[D3DRS_DESTBLEND];
 		key[3] = states[D3DRS_BLENDOP];
 	}
-	if(StateCache<ID3D11BlendState>::Entry *e = findState(blendStates, key))
+	if(StateCache<GpuBlendState>::Entry *e = findState(blendStates, key))
 		return e->state;
 
 	D3D11_BLEND_DESC desc;
-	ID3D11BlendState *state;
+	GpuBlendState *state;
 	memset(&desc, 0, sizeof(desc));
 	D3D11_RENDER_TARGET_BLEND_DESC *rt = &desc.RenderTarget[0];
 	rt->BlendEnable = enable;
@@ -2460,14 +2524,14 @@ IDirect3DDevice9::getBlendState(bool enable, UINT writeMask)
 }
 
 // key: depth enable | write<<1 | func<<4 | stencil enable<<8, stencil ops and func, masks, 0
-ID3D11DepthStencilState*
+GpuDepthState*
 IDirect3DDevice9::getDepthState(const UINT *key)
 {
-	if(StateCache<ID3D11DepthStencilState>::Entry *e = findState(depthStates, key))
+	if(StateCache<GpuDepthState>::Entry *e = findState(depthStates, key))
 		return e->state;
 
 	D3D11_DEPTH_STENCIL_DESC desc;
-	ID3D11DepthStencilState *state;
+	GpuDepthState *state;
 	memset(&desc, 0, sizeof(desc));
 	desc.DepthEnable = key[0] & 1;
 	desc.DepthWriteMask = key[0] & 2 ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
@@ -2486,15 +2550,15 @@ IDirect3DDevice9::getDepthState(const UINT *key)
 	return state;
 }
 
-ID3D11RasterizerState*
+GpuRasterizerState*
 IDirect3DDevice9::getRasterizerState(DWORD cull, DWORD fillMode)
 {
 	UINT key[4] = { (UINT)cull, (UINT)fillMode, 0, 0 };
-	if(StateCache<ID3D11RasterizerState>::Entry *e = findState(rasterizerStates, key))
+	if(StateCache<GpuRasterizerState>::Entry *e = findState(rasterizerStates, key))
 		return e->state;
 
 	D3D11_RASTERIZER_DESC desc;
-	ID3D11RasterizerState *state;
+	GpuRasterizerState *state;
 	memset(&desc, 0, sizeof(desc));
 	desc.FillMode = fillMode == D3DFILL_WIREFRAME ? D3D11_FILL_WIREFRAME : D3D11_FILL_SOLID;
 	// clockwise is the front
@@ -2507,7 +2571,7 @@ IDirect3DDevice9::getRasterizerState(DWORD cull, DWORD fillMode)
 	return state;
 }
 
-ID3D11SamplerState*
+GpuSampler*
 IDirect3DDevice9::getSampler(int stage)
 {
 	const DWORD *s = samplerStates[stage];
@@ -2519,11 +2583,11 @@ IDirect3DDevice9::getSampler(int stage)
 	key[1] = (aniso ? s[D3DSAMP_MAXANISOTROPY] : 0) | s[D3DSAMP_MAXMIPLEVEL]<<8;
 	key[2] = s[D3DSAMP_BORDERCOLOR];
 	key[3] = s[D3DSAMP_MIPMAPLODBIAS];
-	if(StateCache<ID3D11SamplerState>::Entry *e = findState(samplers, key))
+	if(StateCache<GpuSampler>::Entry *e = findState(samplers, key))
 		return e->state;
 
 	D3D11_SAMPLER_DESC desc;
-	ID3D11SamplerState *state;
+	GpuSampler *state;
 	memset(&desc, 0, sizeof(desc));
 	if(aniso)
 		desc.Filter = D3D11_FILTER_ANISOTROPIC;
@@ -2553,12 +2617,15 @@ IDirect3DDevice9::getSampler(int stage)
 }
 
 void
-IDirect3DDevice9::updateBuffer(ID3D11Buffer *buffer, const void *data, UINT size)
+IDirect3DDevice9::updateBuffer(GpuBuffer *buffer, const void *data, UINT size)
 {
 	D3D11_MAPPED_SUBRESOURCE map;
 	HRESULT hr = context->Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &map);
 	if(SUCCEEDED(hr)){
 		memcpy(map.pData, data, size);
+#ifdef RW_D3D12
+		buffer->used = size;
+#endif
 		context->Unmap(buffer, 0);
 	}else
 		checkDevice(device, hr);
@@ -2592,7 +2659,7 @@ IDirect3DDevice9::flushTargets(void)
 	if(!targetsDirty)
 		return;
 	// A texture can't be read and written, D3D11 would unbind it without telling us
-	ID3D11ShaderResourceView *none[NUMSTAGES] = { NULL };
+	GpuTextureView *none[NUMSTAGES] = { NULL };
 	context->PSSetShaderResources(0, NUMSTAGES, none);
 	texturesDirty = true;
 	IDirect3DSurface9 *depth = getMatchingDepth();
@@ -2623,7 +2690,7 @@ IDirect3DDevice9::fill(IDirect3DSurface9 *target, IDirect3DSurface9 *depth, cons
 		key[0] |= 1<<8;
 	key[1] = D3D11_STENCIL_OP_REPLACE | D3D11_STENCIL_OP_REPLACE<<8 | D3D11_STENCIL_OP_REPLACE<<16 |
 		D3D11_COMPARISON_ALWAYS<<24;
-	ID3D11ShaderResourceView *none[NUMSTAGES] = { NULL };
+	GpuTextureView *none[NUMSTAGES] = { NULL };
 	D3D11_VIEWPORT viewport11 = { (float)vp->X, (float)vp->Y, (float)vp->Width, (float)vp->Height, 0.0f, 1.0f };
 
 	updateBuffer(fillVSConstants, vsdata, sizeof(vsdata));
@@ -2704,7 +2771,7 @@ IDirect3DDevice9::flush(D3DPRIMITIVETYPE type)
 	}
 
 	if(texturesDirty){
-		ID3D11ShaderResourceView *views[NUMSTAGES];
+		GpuTextureView *views[NUMSTAGES];
 		for(i = 0; i < NUMSTAGES; i++){
 			views[i] = NULL;
 			if(textures[i] && textures[i] != renderTarget->texture)
@@ -2716,7 +2783,7 @@ IDirect3DDevice9::flush(D3DPRIMITIVETYPE type)
 		texturesDirty = false;
 	}
 	if(samplersDirty){
-		ID3D11SamplerState *s[NUMSTAGES];
+		GpuSampler *s[NUMSTAGES];
 		for(i = 0; i < NUMSTAGES; i++)
 			s[i] = getSampler(i);
 		context->PSSetSamplers(0, NUMSTAGES, s);
@@ -2770,7 +2837,7 @@ IDirect3DDevice9::flush(D3DPRIMITIVETYPE type)
 	// Only send what the shader needs, skinning needs a lot more than the others
 	UINT num = vertexShader->numConstants;
 	if(num && (vsConstantsDirty || num > vsConstantsSent)){
-		ID3D11Buffer *buffer = vsConstantBuffers[num > NUMSMALLCONSTANTS];
+		GpuBuffer *buffer = vsConstantBuffers[num > NUMSMALLCONSTANTS];
 		updateBuffer(buffer, vsConstants, num*16);
 		context->VSSetConstantBuffers(0, 1, &buffer);
 		vsConstantsDirty = false;
@@ -2790,14 +2857,14 @@ IDirect3DDevice9::flush(D3DPRIMITIVETYPE type)
 	}
 
 	if(layoutDirty){
-		ID3D11InputLayout *layout = declaration->getLayout(vertexShader);
+		GpuInputLayout *layout = declaration->getLayout(vertexShader);
 		if(layout == NULL)
 			return false;
 		context->IASetInputLayout(layout);
 		layoutDirty = false;
 	}
 	if(buffersDirty){
-		ID3D11Buffer *buffers[NUMSTREAMS+1];
+		GpuBuffer *buffers[NUMSTREAMS+1];
 		UINT strides[NUMSTREAMS+1], offsets[NUMSTREAMS+1];
 		for(i = 0; i < NUMSTREAMS; i++){
 			IDirect3DVertexBuffer9 *b = streams[i].buffer;

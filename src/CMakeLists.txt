@@ -41,6 +41,8 @@ add_library(librw
     world.cpp
 
     d3d/d3d11device.cpp
+    d3d/d3d12gpu.cpp
+    d3d/d3d12gpu.h
     d3d/d3d8.cpp
     d3d/d3d8matfx.cpp
     d3d/d3d8render.cpp
@@ -217,6 +219,14 @@ elseif(LIBRW_PLATFORM_D3D11)
         PRIVATE
             gdi32
             d3d11
+            dxgi
+    )
+elseif(LIBRW_PLATFORM_D3D12)
+    # the D3D11 version with another layer below it
+    target_compile_definitions(librw PUBLIC RW_D3D9 RW_D3D11)
+    target_link_libraries(librw
+        PRIVATE
+            gdi32
             dxgi
     )
 endif()

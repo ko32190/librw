@@ -46,21 +46,56 @@
 #define D3DERR_INVALIDCALL	MAKE_HRESULT(1, 0x876, 2156)
 #endif
 
+// Everything below the emulation of D3D9 goes through these. With D3D12 they're our own,
+// and have the part of the D3D11 ones that is used here, see d3d12gpu.h
+#ifdef RW_D3D12
+struct GpuDevice;
+struct GpuBuffer;
+struct GpuResource;
+struct GpuTexture;
+struct GpuPixelShader;
+struct GpuVertexShader;
+struct GpuInputLayout;
+struct GpuBlendState;
+struct GpuSampler;
+struct GpuRasterizerState;
+struct GpuTextureView;
+struct GpuTargetView;
+struct GpuDepthView;
+struct GpuDepthState;
+typedef GpuDevice GpuContext;
+#else
 struct ID3D11Device;
-struct ID3D11DeviceContext;
+struct ID3D11Buffer;
 struct ID3D11Resource;
 struct ID3D11Texture2D;
-struct ID3D11Buffer;
-struct ID3D11VertexShader;
 struct ID3D11PixelShader;
+struct ID3D11VertexShader;
 struct ID3D11InputLayout;
+struct ID3D11BlendState;
+struct ID3D11SamplerState;
+struct ID3D11RasterizerState;
 struct ID3D11ShaderResourceView;
 struct ID3D11RenderTargetView;
 struct ID3D11DepthStencilView;
-struct ID3D11BlendState;
 struct ID3D11DepthStencilState;
-struct ID3D11RasterizerState;
-struct ID3D11SamplerState;
+struct ID3D11DeviceContext;
+typedef ID3D11Device GpuDevice;
+typedef ID3D11Buffer GpuBuffer;
+typedef ID3D11Resource GpuResource;
+typedef ID3D11Texture2D GpuTexture;
+typedef ID3D11PixelShader GpuPixelShader;
+typedef ID3D11VertexShader GpuVertexShader;
+typedef ID3D11InputLayout GpuInputLayout;
+typedef ID3D11BlendState GpuBlendState;
+typedef ID3D11SamplerState GpuSampler;
+typedef ID3D11RasterizerState GpuRasterizerState;
+typedef ID3D11ShaderResourceView GpuTextureView;
+typedef ID3D11RenderTargetView GpuTargetView;
+typedef ID3D11DepthStencilView GpuDepthView;
+typedef ID3D11DepthStencilState GpuDepthState;
+typedef ID3D11DeviceContext GpuContext;
+#endif
 struct IDXGIFactory2;
 struct IDXGIFactory1;
 struct IDXGISwapChain1;
@@ -85,7 +120,7 @@ struct D3D11Object : public IUnknown
 struct IDirect3DVertexBuffer9 : public D3D11Object
 {
 	IDirect3DDevice9 *device;
-	ID3D11Buffer *buffer;
+	GpuBuffer *buffer;
 	BYTE *data;		// what's in the buffer. Not for dynamic vertex buffers
 	UINT length;
 	bool dynamic;
@@ -107,7 +142,7 @@ struct IDirect3DIndexBuffer9 : public IDirect3DVertexBuffer9
 struct IDirect3DVertexShader9 : public D3D11Object
 {
 	enum { MAXINPUTS = 16 };
-	ID3D11VertexShader *shader;
+	GpuVertexShader *shader;
 	void *code;
 	UINT codeSize;
 	UINT numConstants;
@@ -121,8 +156,8 @@ struct IDirect3DVertexShader9 : public D3D11Object
 
 struct IDirect3DPixelShader9 : public D3D11Object
 {
-	ID3D11PixelShader *shader;
-	ID3D11PixelShader *alphaTestShader;
+	GpuPixelShader *shader;
+	GpuPixelShader *alphaTestShader;
 	UINT numConstants;
 
 	virtual ~IDirect3DPixelShader9(void);
@@ -134,7 +169,7 @@ struct IDirect3DVertexDeclaration9 : public D3D11Object
 	struct Layout
 	{
 		IDirect3DVertexShader9 *shader;
-		ID3D11InputLayout *layout;
+		GpuInputLayout *layout;
 		Layout *next;
 	};
 	IDirect3DDevice9 *device;
@@ -145,7 +180,7 @@ struct IDirect3DVertexDeclaration9 : public D3D11Object
 
 	virtual ~IDirect3DVertexDeclaration9(void);
 	HRESULT GetDeclaration(D3DVERTEXELEMENT9 *elements, UINT *num);
-	ID3D11InputLayout *getLayout(IDirect3DVertexShader9 *shader);
+	GpuInputLayout *getLayout(IDirect3DVertexShader9 *shader);
 };
 
 struct IDirect3DSurface9 : public D3D11Object
@@ -154,11 +189,11 @@ struct IDirect3DSurface9 : public D3D11Object
 	IDirect3DTexture9 *texture;	// this is a level of it
 	UINT level;
 	D3DSURFACE_DESC desc;
-	ID3D11Texture2D *resource;	// only render targets and depth buffers
+	GpuTexture *resource;	// only render targets and depth buffers
 	UINT format;		// of the resource, DXGI_FORMAT
-	ID3D11ShaderResourceView *srv;	// only without a texture and with HDR
-	ID3D11RenderTargetView *rtv;
-	ID3D11DepthStencilView *dsv;
+	GpuTextureView *srv;	// only without a texture and with HDR
+	GpuTargetView *rtv;
+	GpuDepthView *dsv;
 	BYTE *data;	// not for render targets and depth buffers
 	UINT pitch;
 	UINT rows;
@@ -179,8 +214,8 @@ struct IDirect3DSurface9 : public D3D11Object
 struct IDirect3DTexture9 : public D3D11Object
 {
 	IDirect3DDevice9 *device;
-	ID3D11Texture2D *resource;
-	ID3D11ShaderResourceView *srv;
+	GpuTexture *resource;
+	GpuTextureView *srv;
 	IDirect3DSurface9 *surfaces;
 	DWORD numLevels;
 	DWORD usage;
@@ -192,7 +227,7 @@ struct IDirect3DTexture9 : public D3D11Object
 	DWORD GetLevelCount(void) { return numLevels; }
 	HRESULT GetLevelDesc(UINT level, D3DSURFACE_DESC *desc);
 	HRESULT GetSurfaceLevel(UINT level, IDirect3DSurface9 **surf);
-	ID3D11ShaderResourceView *prepare(void);
+	GpuTextureView *prepare(void);
 };
 
 struct IDirect3D9 : public D3D11Object
@@ -209,8 +244,8 @@ struct IDirect3D9 : public D3D11Object
 	UINT numAdapters;
 
 	// made when somebody asks what it can do
-	ID3D11Device *device;
-	ID3D11DeviceContext *context;
+	GpuDevice *device;
+	GpuContext *context;
 	IDXGIFactory2 *factory;
 	UINT deviceAdapter;
 	int featureLevel;
@@ -244,8 +279,8 @@ struct IDirect3DDevice9 : public D3D11Object
 	};
 
 	IDirect3D9 *d3d;
-	ID3D11Device *device;
-	ID3D11DeviceContext *context;
+	GpuDevice *device;
+	GpuContext *context;
 	UINT adapter;
 	HWND window;
 	D3DPRESENT_PARAMETERS present;
@@ -309,23 +344,23 @@ struct IDirect3DDevice9 : public D3D11Object
 		int num, max;
 		int last;
 	};
-	StateCache<ID3D11BlendState> blendStates;
-	StateCache<ID3D11DepthStencilState> depthStates;
-	StateCache<ID3D11RasterizerState> rasterizerStates;
-	StateCache<ID3D11SamplerState> samplers;
+	StateCache<GpuBlendState> blendStates;
+	StateCache<GpuDepthState> depthStates;
+	StateCache<GpuRasterizerState> rasterizerStates;
+	StateCache<GpuSampler> samplers;
 
-	ID3D11Buffer *vsConstantBuffers[2];	// small and large
-	ID3D11Buffer *vsIntConstantBuffer;
-	ID3D11Buffer *psConstantBuffer;
-	ID3D11Buffer *alphaTestBuffer;
-	ID3D11Buffer *zeroBuffer;		// for inputs that a declaration doesn't have
-	ID3D11Buffer *fanIndexBuffer;
+	GpuBuffer *vsConstantBuffers[2];	// small and large
+	GpuBuffer *vsIntConstantBuffer;
+	GpuBuffer *psConstantBuffer;
+	GpuBuffer *alphaTestBuffer;
+	GpuBuffer *zeroBuffer;		// for inputs that a declaration doesn't have
+	GpuBuffer *fanIndexBuffer;
 	IDirect3DIndexBuffer9 *fanBuffer;	// for converted indices
-	ID3D11ShaderResourceView *blackTexture;
-	ID3D11VertexShader *fillVS;
-	ID3D11PixelShader *fillPS;
-	ID3D11PixelShader *presentPS;
-	ID3D11Buffer *fillVSConstants, *fillPSConstants;
+	GpuTextureView *blackTexture;
+	GpuVertexShader *fillVS;
+	GpuPixelShader *fillPS;
+	GpuPixelShader *presentPS;
+	GpuBuffer *fillVSConstants, *fillPSConstants;
 
 	virtual ~IDirect3DDevice9(void);
 
@@ -395,7 +430,7 @@ struct IDirect3DDevice9 : public D3D11Object
 	bool createSwapChain(void);
 	void destroySwapChain(void);
 	UINT getTargetFormat(void);
-	bool drawToSwapChain(ID3D11Texture2D *buffer);
+	bool drawToSwapChain(GpuTexture *buffer);
 	bool getResolved(IDirect3DSurface9 *src);
 	void restoreDisplayMode(void);
 	void resetState(void);
@@ -406,11 +441,11 @@ struct IDirect3DDevice9 : public D3D11Object
 	UINT getWriteMask(void);
 	bool flush(D3DPRIMITIVETYPE type);
 	void fill(IDirect3DSurface9 *target, IDirect3DSurface9 *depth, const D3DVIEWPORT9 *vp, DWORD flags, UINT writeMask, const float *color, float z, DWORD stencil);
-	void updateBuffer(ID3D11Buffer *buffer, const void *data, UINT size);
-	ID3D11BlendState *getBlendState(bool enable, UINT writeMask);
-	ID3D11DepthStencilState *getDepthState(const UINT *key);
-	ID3D11RasterizerState *getRasterizerState(DWORD cull, DWORD fill);
-	ID3D11SamplerState *getSampler(int stage);
+	void updateBuffer(GpuBuffer *buffer, const void *data, UINT size);
+	GpuBlendState *getBlendState(bool enable, UINT writeMask);
+	GpuDepthState *getDepthState(const UINT *key);
+	GpuRasterizerState *getRasterizerState(DWORD cull, DWORD fill);
+	GpuSampler *getSampler(int stage);
 };
 
 // For the Flags of D3DPRESENT_PARAMETERS

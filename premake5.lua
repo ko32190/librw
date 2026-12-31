@@ -38,7 +38,7 @@ workspace "librw"
 	filter { "system:windows" }
 		configurations { "ReleaseStatic" }
 		platforms { "win-x86-null", "win-x86-gl3", "win-x86-d3d9",
-			"win-amd64-null", "win-amd64-gl3", "win-amd64-d3d9", "win-amd64-d3d11" }
+			"win-amd64-null", "win-amd64-gl3", "win-amd64-d3d9", "win-amd64-d3d11", "win-amd64-d3d12" }
 	filter { "system:linux" }
 		platforms { "linux-x86-null", "linux-x86-gl3",
 		"linux-amd64-null", "linux-amd64-gl3",
@@ -66,6 +66,8 @@ workspace "librw"
 		defines { "RW_D3D9" }
 	filter { "platforms:*d3d11" }
 		defines { "RW_D3D9", "RW_D3D11" }
+	filter { "platforms:*d3d12" }
+		defines { "RW_D3D9", "RW_D3D11", "RW_D3D12" }
 	filter { "platforms:ps2" }
 		defines { "RW_PS2" }
 		toolset "gcc"
@@ -114,7 +116,7 @@ project "librw"
 project "dumprwtree"
 	kind "ConsoleApp"
 	targetdir (Bindir)
-	removeplatforms { "*gl3", "*d3d9", "*d3d11", "ps2" }
+	removeplatforms { "*gl3", "*d3d9", "*d3d11", "*d3d12", "ps2" }
 	files { "tools/dumprwtree/*" }
 	includedirs { "." }
 	libdirs { Libdir }
@@ -145,6 +147,8 @@ function findlibs()
 		links { "gdi32", "d3d9" }
 	filter { "platforms:*d3d11" }
 		links { "gdi32", "d3d11", "dxgi" }
+	filter { "platforms:*d3d12" }
+		links { "gdi32", "dxgi" }
 	filter { "platforms:*d3d9", "action:vs*" }
 		links { "Xinput9_1_0" }
 	filter {}

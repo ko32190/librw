@@ -35,6 +35,7 @@ LIBRW = [
 	("fill_VS", "fill_VS", []),
 	("fill_PS", "fill_PS", []),
 	("present_PS", "present_PS", []),
+	("mip_PS", "mip_PS", []),
 ]
 
 # With HDR the frame buffer has values above 1.0. The usual ones limited what comes out of a shader
