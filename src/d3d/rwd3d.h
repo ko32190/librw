@@ -1,6 +1,17 @@
 #ifdef RW_D3D9
 #ifdef WITH_D3D
+#ifdef RW_D3D11
+#include "rwd3d11.h"
+#else
 #include <d3d9.h>
+#endif
+#endif
+
+// Which compiled shader to include
+#ifdef RW_D3D11
+#define D3DSHADER(d3d9file, d3d11file) #d3d11file
+#else
+#define D3DSHADER(d3d9file, d3d11file) #d3d9file
 #endif
 #endif
 
@@ -416,6 +427,7 @@ void setNumLights(int numDir, int numPoint, int numSpot);
 int32 uploadLights(WorldLights *lightData);	// called by lightingCB_Shader
 
 extern void *im2dOverridePS;
+void im2DSetXform(void);
 
 extern void *default_amb_VS;
 extern void *default_amb_dir_VS;

@@ -37,51 +37,51 @@ createDefaultShaders(void)
 {
 	{
 		static
-#include "shaders/default_amb_VS.h"
+#include D3DSHADER(shaders/default_amb_VS.h, shaders/d3d11/default_amb_VS.h)
 		default_amb_VS = createVertexShader((void*)VS_NAME);
 		assert(default_amb_VS);
 	}
 	{
 		static
-#include "shaders/default_amb_dir_VS.h"
+#include D3DSHADER(shaders/default_amb_dir_VS.h, shaders/d3d11/default_amb_dir_VS.h)
 		default_amb_dir_VS = createVertexShader((void*)VS_NAME);
 		assert(default_amb_dir_VS);
 	}
 	{
 		static
-#include "shaders/default_all_VS.h"
+#include D3DSHADER(shaders/default_all_VS.h, shaders/d3d11/default_all_VS.h)
 		default_all_VS = createVertexShader((void*)VS_NAME);
 		assert(default_all_VS);
 	}
 
 	{
 		static
-#include "shaders/default_PS.h"
+#include D3DSHADER(shaders/default_PS.h, shaders/d3d11/default_PS.h)
 		default_PS = createPixelShader((void*)PS_NAME);
 		assert(default_PS);
 	}
 	{
 		static
-#include "shaders/default_tex_PS.h"
+#include D3DSHADER(shaders/default_tex_PS.h, shaders/d3d11/default_tex_PS.h)
 		default_tex_PS = createPixelShader((void*)PS_NAME);
 		assert(default_tex_PS);
 	}
 
 	{
 		static
-#include "shaders/im2d_VS.h"
+#include D3DSHADER(shaders/im2d_VS.h, shaders/d3d11/im2d_VS.h)
 		im2d_VS = createVertexShader((void*)VS_NAME);
 		assert(im2d_VS);
 	}
 	{
 		static
-#include "shaders/im2d_PS.h"
+#include D3DSHADER(shaders/im2d_PS.h, shaders/d3d11/im2d_PS.h)
 		im2d_PS = createPixelShader((void*)PS_NAME);
 		assert(im2d_PS);
 	}
 	{
 		static
-#include "shaders/im2d_tex_PS.h"
+#include D3DSHADER(shaders/im2d_tex_PS.h, shaders/d3d11/im2d_tex_PS.h)
 		im2d_tex_PS = createPixelShader((void*)PS_NAME);
 		assert(im2d_tex_PS);
 	}

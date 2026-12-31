@@ -335,13 +335,13 @@ createSkinShaders(void)
 {
 	{
 		static
-#include "shaders/skin_amb_VS.h"
+#include D3DSHADER(shaders/skin_amb_VS.h, shaders/d3d11/skin_amb_VS.h)
 		skin_amb_VS = createVertexShader((void*)VS_NAME);
 		assert(skin_amb_VS);
 	}
 	{
 		static
-#include "shaders/skin_amb_dir_VS.h"
+#include D3DSHADER(shaders/skin_amb_dir_VS.h, shaders/d3d11/skin_amb_dir_VS.h)
 		skin_amb_dir_VS = createVertexShader((void*)VS_NAME);
 		assert(skin_amb_dir_VS);
 	}
@@ -349,7 +349,7 @@ createSkinShaders(void)
 	// TODO: should do something about this
 	{
 		static
-#include "shaders/skin_all_VS.h"
+#include D3DSHADER(shaders/skin_all_VS.h, shaders/d3d11/skin_all_VS.h)
 		skin_all_VS = createVertexShader((void*)VS_NAME);
 //		assert(skin_all_VS);
 	}

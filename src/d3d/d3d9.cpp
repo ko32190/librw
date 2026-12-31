@@ -92,8 +92,13 @@ destroyVertexDeclaration(void *declaration)
 {
 #ifdef RW_D3D9
 	if(declaration){
+#ifdef RW_D3D11
+		// shared by everybody who wants the same one
+		((IUnknown*)declaration)->Release();
+#else
 		if(((IUnknown*)declaration)->Release() != 0)
 			printf("declaration wasn't destroyed\n");
+#endif
 		d3d9Globals.numVertexDeclarations--;
 	}
 #else

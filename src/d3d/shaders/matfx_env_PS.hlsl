@@ -7,7 +7,15 @@ struct VS_out {
 };
 
 sampler2D diffTex : register(s0);
+#ifdef D3D11
+// The compiler would use the first texture if there's no diffTex
+Texture2D envTexture : register(t1);
+SamplerState envSampler : register(s1);
+#define SAMPLE_ENV(uv) envTexture.Sample(envSampler, uv)
+#else
 sampler2D envTex : register(s1);
+#define SAMPLE_ENV(uv) tex2D(envTex, uv)
+#endif
 
 float4 fogColor : register(c0);
 
@@ -23,7 +31,7 @@ float4 main(VS_out input) : COLOR
 	pass1 *= tex2D(diffTex, input.TexCoord0.xy);
 #endif
 
-	float4 pass2 = input.EnvColor*shininess*tex2D(envTex, input.TexCoord1.xy);
+	float4 pass2 = input.EnvColor*shininess*SAMPLE_ENV(input.TexCoord1.xy);
 
 	pass1.rgb = lerp(fogColor.rgb, pass1.rgb, input.TexCoord0.z);
 	pass2.rgb = lerp(float3(0.0, 0.0, 0.0), pass2.rgb, input.TexCoord0.z);

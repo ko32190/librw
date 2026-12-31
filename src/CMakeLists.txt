@@ -40,6 +40,7 @@ add_library(librw
     uvanim.cpp
     world.cpp
 
+    d3d/d3d11device.cpp
     d3d/d3d8.cpp
     d3d/d3d8matfx.cpp
     d3d/d3d8render.cpp
@@ -52,6 +53,7 @@ add_library(librw
     d3d/d3ddevice.cpp
     d3d/d3dimmed.cpp
     d3d/d3drender.cpp
+    d3d/rwd3d11.h
     d3d/rwd3d8.h
     d3d/rwd3d9.h
     d3d/rwd3d.h
@@ -208,6 +210,15 @@ elseif(LIBRW_PLATFORM_D3D9)
             d3d9
             xinput
     )
+elseif(LIBRW_PLATFORM_D3D11)
+    # implements the parts of D3D9 that are used
+    target_compile_definitions(librw PUBLIC RW_D3D9)
+    target_link_libraries(librw
+        PRIVATE
+            gdi32
+            d3d11
+            dxgi
+    )
 endif()
 
 if(LIBRW_INSTALL)
@@ -238,6 +249,7 @@ if(LIBRW_INSTALL)
             d3d/rwxbox.h
             d3d/rwd3d.h
             d3d/rwd3d8.h
+            d3d/rwd3d11.h
             d3d/rwd3d9.h
         DESTINATION "${LIBRW_INSTALL_INCLUDEDIR}/src/d3d"
     )

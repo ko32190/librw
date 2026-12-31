@@ -381,6 +381,9 @@ restoreD3d9Device(void)
 	d3dShaderState.numDir = 0;
 	d3dShaderState.numPoint = 0;
 	d3dShaderState.numSpot = 0;
+	d3dShaderState.lightOffset[0] = 0;
+	d3dShaderState.lightOffset[1] = 0;
+	d3dShaderState.lightOffset[2] = 0;
 	d3dShaderState.ambient.red = 0.0f;
 	d3dShaderState.ambient.green = 0.0f;
 	d3dShaderState.ambient.blue = 0.0f;
@@ -1464,6 +1467,9 @@ clearCamera(Camera *cam, RGBA *col, uint32 mode)
 static int
 getMaxVSynchInterval(void)
 {
+#ifdef RW_D3D11
+	return 2;
+#endif
 	// D3D9 doesn't allow it in a window
 	return !d3d9Globals.present.Windowed && d3d9Globals.caps.PresentationIntervals & D3DPRESENT_INTERVAL_TWO ? 2 : 1;
 }
@@ -1476,9 +1482,13 @@ showRaster(Raster *raster, uint32 flag)
 		interval = D3DPRESENT_INTERVAL_TWO;
 	if(d3d9Globals.present.PresentationInterval != interval){
 		d3d9Globals.present.PresentationInterval = interval;
+#ifdef RW_D3D11
+		d3ddevice->setPresentInterval(interval);
+#else
 		releaseVideoMemory();
 		d3d::d3ddevice->Reset(&d3d9Globals.present);
 		restoreVideoMemory();
+#endif
 	}
 
 	// not used but we want cameras to have rasters
@@ -1716,8 +1726,8 @@ found:
 static int
 closeD3D(void)
 {
-	ULONG ref = d3d9Globals.d3d9->Release();
-	if(ref != 0)
+	// is also called when openD3D failed
+	if(d3d9Globals.d3d9 && d3d9Globals.d3d9->Release() != 0)
 		printf("IDirect3D9_Release did not destroy\n");
 	d3d9Globals.d3d9 = nil;
 	rwFree(d3d9Globals.modes);
@@ -1851,8 +1861,12 @@ resetDisplay(void)
 	setPresentParameters();
 	// showRaster would have to reset again to get this one back
 	d3d9Globals.present.PresentationInterval = oldPresent.PresentationInterval;
+#ifdef RW_D3D11
+	d3ddevice->setDisplayMode(&d3d9Globals.present);
+#else
 	if(d3d9Globals.present.Windowed && oldPresent.PresentationInterval == D3DPRESENT_INTERVAL_TWO)
 		d3d9Globals.present.PresentationInterval = D3DPRESENT_INTERVAL_ONE;
+#endif
 
 	releaseVideoMemory();
 	hr = d3ddevice->Reset(&d3d9Globals.present);

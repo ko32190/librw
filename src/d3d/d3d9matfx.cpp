@@ -212,19 +212,19 @@ createMatFXShaders(void)
 {
 	{
 		static
-#include "shaders/matfx_env_amb_VS.h"
+#include D3DSHADER(shaders/matfx_env_amb_VS.h, shaders/d3d11/matfx_env_amb_VS.h)
 		matfx_env_amb_VS = createVertexShader((void*)VS_NAME);
 		assert(matfx_env_amb_VS);
 	}
 	{
 		static
-#include "shaders/matfx_env_amb_dir_VS.h"
+#include D3DSHADER(shaders/matfx_env_amb_dir_VS.h, shaders/d3d11/matfx_env_amb_dir_VS.h)
 		matfx_env_amb_dir_VS = createVertexShader((void*)VS_NAME);
 		assert(matfx_env_amb_dir_VS);
 	}
 	{
 		static
-#include "shaders/matfx_env_all_VS.h"
+#include D3DSHADER(shaders/matfx_env_all_VS.h, shaders/d3d11/matfx_env_all_VS.h)
 		matfx_env_all_VS = createVertexShader((void*)VS_NAME);
 		assert(matfx_env_all_VS);
 	}
@@ -232,13 +232,13 @@ createMatFXShaders(void)
 
 	{
 		static
-#include "shaders/matfx_env_PS.h"
+#include D3DSHADER(shaders/matfx_env_PS.h, shaders/d3d11/matfx_env_PS.h)
 		matfx_env_PS = createPixelShader((void*)PS_NAME);
 		assert(matfx_env_PS);
 	}
 	{
 		static
-#include "shaders/matfx_env_tex_PS.h"
+#include D3DSHADER(shaders/matfx_env_tex_PS.h, shaders/d3d11/matfx_env_tex_PS.h)
 		matfx_env_tex_PS = createPixelShader((void*)PS_NAME);
 		assert(matfx_env_tex_PS);
 	}
