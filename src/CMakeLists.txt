@@ -169,6 +169,15 @@ if(LIBRW_PLATFORM_GL3)
             PUBLIC
                 SDL2::SDL2
         )
+    elseif (LIBRW_GL3_GFXLIB STREQUAL "SDL3")
+        if (NOT TARGET SDL3::SDL3)
+            find_package(SDL3 CONFIG REQUIRED)
+        endif()
+        target_compile_definitions(librw PUBLIC LIBRW_SDL3)
+        target_link_libraries(librw
+            PUBLIC
+                SDL3::SDL3
+        )
     endif()
     
     if(NOT ANDROID)

@@ -5,7 +5,7 @@ newoption {
 	default		= "glfw",
 	allowed		= {
 		{ "glfw",	"GLFW" },
-		{ "sdl2",	"SDL2" },
+		{ "sdl3",	"SDL3" },
 	},
 }
 
@@ -24,10 +24,10 @@ newoption {
 }
 
 newoption {
-	trigger     = "sdl2dir",
+	trigger     = "sdl3dir",
 	value       = "PATH",
-	description = "Directory of sdl2",
-	default     = "../SDL2-2.0.14",
+	description = "Directory of sdl3",
+	default     = "../SDL3-3.4.2",
 }
 
 workspace "librw"
@@ -44,9 +44,6 @@ workspace "librw"
 		"linux-amd64-null", "linux-amd64-gl3",
 		"linux-arm-null", "linux-arm-gl3",
 		"ps2" }
-		if _OPTIONS["gfxlib"] == "sdl2" then
-			includedirs { "/usr/include/SDL2" }
-		end
 	filter {}
 
 	filter "configurations:Debug"
@@ -62,8 +59,8 @@ workspace "librw"
 		defines { "RW_NULL" }
 	filter { "platforms:*gl3" }
 		defines { "RW_GL3" }
-		if _OPTIONS["gfxlib"] == "sdl2" then
-			defines { "LIBRW_SDL2" }
+		if _OPTIONS["gfxlib"] == "sdl3" then
+			defines { "LIBRW_SDL3" }
 		end
 	filter { "platforms:*d3d9" }
 		defines { "RW_D3D9" }
@@ -88,7 +85,7 @@ workspace "librw"
 		system "linux"
 
 	filter { "platforms:win*gl3" }
-		includedirs { path.join(_OPTIONS["sdl2dir"], "include") }
+		includedirs { path.join(_OPTIONS["sdl3dir"], "include") }
 	filter { "platforms:win-x86-gl3" }
 		includedirs { path.join(_OPTIONS["glfwdir32"], "include") }
 	filter { "platforms:win-amd64-gl3" }
@@ -96,11 +93,6 @@ workspace "librw"
 
 	filter "action:vs*"
 		buildoptions { "/wd4996", "/wd4244" }
-
-	filter { "platforms:win*gl3", "action:not vs*" }
-		if _OPTIONS["gfxlib"] == "sdl2" then
-			includedirs { "/mingw/include/SDL2" } -- TODO: Detect this properly
-		end
 
 	filter {}
 
@@ -132,20 +124,20 @@ function findlibs()
 		if _OPTIONS["gfxlib"] == "glfw" then
 			links { "glfw" }
 		else
-			links { "SDL2" }
+			links { "SDL3" }
 		end
 	filter { "platforms:win-amd64-gl3" }
 		libdirs { path.join(_OPTIONS["glfwdir64"], "lib-vc2015") }
-		libdirs { path.join(_OPTIONS["sdl2dir"], "lib/x64") }
+		libdirs { path.join(_OPTIONS["sdl3dir"], "lib/x64") }
 	filter { "platforms:win-x86-gl3" }
 		libdirs { path.join(_OPTIONS["glfwdir32"], "lib-vc2015") }
-		libdirs { path.join(_OPTIONS["sdl2dir"], "lib/x86") }
+		libdirs { path.join(_OPTIONS["sdl3dir"], "lib/x86") }
 	filter { "platforms:win*gl3" }
 		links { "opengl32" }
 		if _OPTIONS["gfxlib"] == "glfw" then
 			links { "glfw3" }
 		else
-			links { "SDL2" }
+			links { "SDL3" }
 		end
 	filter { "platforms:*d3d9" }
 		links { "gdi32", "d3d9" }

@@ -1,4 +1,4 @@
-#ifndef LIBRW_SDL2
+#if !defined(LIBRW_SDL2) && !defined(LIBRW_SDL3)
 
 #include <rw.h>
 #include "skeleton.h"

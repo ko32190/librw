@@ -2,6 +2,8 @@
 #include "glad/glad.h"
 #ifdef LIBRW_SDL2
 #include <SDL.h>
+#elif defined(LIBRW_SDL3)
+#include <SDL3/SDL.h>
 #else
 #include <GLFW/glfw3.h>
 #endif
@@ -12,7 +14,7 @@ namespace rw {
 #ifdef RW_GL3
 struct EngineOpenParams
 {
-#ifdef LIBRW_SDL2
+#if defined(LIBRW_SDL2) || defined(LIBRW_SDL3)
 	SDL_Window **window;
 	bool32 fullscreen;
 #else

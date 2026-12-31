@@ -24,7 +24,7 @@ void im3DEnd(void);
 
 struct DisplayMode
 {
-#ifdef LIBRW_SDL2
+#if defined(LIBRW_SDL2) || defined(LIBRW_SDL3)
 	SDL_DisplayMode mode;
 #else
 	GLFWvidmode mode;
@@ -42,6 +42,14 @@ struct GlGlobals
 
 	int numDisplays;
 	int currentDisplay;
+#elif defined(LIBRW_SDL3)
+	SDL_Window **pWindow;
+	SDL_Window *window;
+	SDL_GLContext glcontext;
+
+	SDL_DisplayID *displays;
+	int numDisplays;
+	int currentDisplay;	// index into displays
 #else
 	GLFWwindow **pWindow;
 	GLFWwindow *window;

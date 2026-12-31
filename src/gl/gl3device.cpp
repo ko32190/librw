@@ -1246,6 +1246,8 @@ getFramebufferRect(Raster *frameBuffer)
 	if(fb->type == Raster::CAMERA){
 #ifdef LIBRW_SDL2
 		SDL_GetWindowSize(glGlobals.window, &r.w, &r.h);
+#elif defined(LIBRW_SDL3)
+		SDL_GetWindowSizeInPixels(glGlobals.window, &r.w, &r.h);
 #else
 		glfwGetFramebufferSize(glGlobals.window, &r.w, &r.h);
 #endif
@@ -1406,7 +1408,7 @@ showRaster(Raster *raster, uint32 flags)
 //	glViewport(raster->offsetX, raster->offsetY,
 //		raster->width, raster->height);
 
-#ifdef LIBRW_SDL2
+#if defined(LIBRW_SDL2) || defined(LIBRW_SDL3)
 	if(flags & Raster::FLIPWAITVSYNCH)
 		SDL_GL_SetSwapInterval(1);
 	else
@@ -1600,6 +1602,187 @@ static int
 stopSDL2(void)
 {
 	SDL_GL_DeleteContext(glGlobals.glcontext);
+	SDL_DestroyWindow(glGlobals.window);
+	return 1;
+}
+#elif defined(LIBRW_SDL3)
+
+static void
+addVideoMode(const SDL_DisplayMode *mode)
+{
+	int i;
+
+	for(i = 1; i < glGlobals.numModes; i++){
+		if(glGlobals.modes[i].mode.w == mode->w &&
+		   glGlobals.modes[i].mode.h == mode->h &&
+		   glGlobals.modes[i].mode.format == mode->format){
+			// had this mode already, remember highest refresh rate
+			if(mode->refresh_rate > glGlobals.modes[i].mode.refresh_rate)
+				glGlobals.modes[i].mode = *mode;
+			return;
+		}
+	}
+
+	// none found, add
+	glGlobals.modes[glGlobals.numModes].mode = *mode;
+	glGlobals.modes[glGlobals.numModes].flags = VIDEOMODEEXCLUSIVE;
+	glGlobals.numModes++;
+}
+
+static void
+makeVideoModeList(SDL_DisplayID display)
+{
+	int i, num, depth;
+	SDL_DisplayMode **modes;
+	const SDL_DisplayMode *current;
+
+	num = 0;
+	modes = SDL_GetFullscreenDisplayModes(display, &num);
+	rwFree(glGlobals.modes);
+	glGlobals.modes = rwNewT(DisplayMode, num+1, ID_DRIVER | MEMDUR_EVENT);
+
+	memset(&glGlobals.modes[0], 0, sizeof(DisplayMode));
+	current = SDL_GetCurrentDisplayMode(display);
+	if(current)
+		glGlobals.modes[0].mode = *current;
+	glGlobals.modes[0].flags = 0;
+	glGlobals.numModes = 1;
+
+	// SDL has these sorted from largest to smallest, but we want them the other way round
+	for(i = num-1; i >= 0; i--)
+		addVideoMode(modes[i]);
+	SDL_free(modes);
+
+	for(i = 0; i < glGlobals.numModes; i++){
+		depth = SDL_BITSPERPIXEL(glGlobals.modes[i].mode.format);
+		// set depth to power of two
+		for(glGlobals.modes[i].depth = 1; glGlobals.modes[i].depth < depth; glGlobals.modes[i].depth <<= 1);
+	}
+}
+
+static int
+openSDL3(EngineOpenParams *openparams)
+{
+	glGlobals.winWidth = openparams->width;
+	glGlobals.winHeight = openparams->height;
+	glGlobals.winTitle = openparams->windowtitle;
+	glGlobals.pWindow = openparams->window;
+
+	memset(&gl3Caps, 0, sizeof(gl3Caps));
+
+	/* Init SDL */
+	if(!SDL_InitSubSystem(SDL_INIT_VIDEO)){
+		RWERROR((ERR_GENERAL, SDL_GetError()));
+		return 0;
+	}
+
+	glGlobals.currentDisplay = 0;
+	glGlobals.displays = SDL_GetDisplays(&glGlobals.numDisplays);
+	if(glGlobals.displays == nil || glGlobals.numDisplays == 0){
+		RWERROR((ERR_GENERAL, SDL_GetError()));
+		SDL_free(glGlobals.displays);
+		glGlobals.displays = nil;
+		SDL_QuitSubSystem(SDL_INIT_VIDEO);
+		return 0;
+	}
+
+	makeVideoModeList(glGlobals.displays[glGlobals.currentDisplay]);
+
+	return 1;
+}
+
+static int
+closeSDL3(void)
+{
+	SDL_free(glGlobals.displays);
+	glGlobals.displays = nil;
+	glGlobals.numDisplays = 0;
+	SDL_QuitSubSystem(SDL_INIT_VIDEO);
+	return 1;
+}
+
+static struct {
+	int gl;
+	int major, minor;
+} profiles[] = {
+	{ SDL_GL_CONTEXT_PROFILE_CORE, 3, 3 },
+	{ SDL_GL_CONTEXT_PROFILE_CORE, 2, 1 },
+	{ SDL_GL_CONTEXT_PROFILE_ES, 3, 1 },
+	{ SDL_GL_CONTEXT_PROFILE_ES, 2, 0 },
+	{ 0, 0, 0 },
+};
+
+static int
+startSDL3(void)
+{
+	SDL_Window *win;
+	SDL_GLContext ctx;
+	DisplayMode *mode;
+
+	mode = &glGlobals.modes[glGlobals.currentMode];
+
+	SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, glGlobals.numSamples);
+
+	win = nil;
+	ctx = nil;
+	int i;
+	for(i = 0; profiles[i].gl; i++){
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, profiles[i].gl);
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, profiles[i].major);
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, profiles[i].minor);
+
+		if(mode->flags & VIDEOMODEEXCLUSIVE)
+			// shown when it has its mode, so that the desktop mode isn't used first
+			win = SDL_CreateWindow(glGlobals.winTitle, mode->mode.w, mode->mode.h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+		else
+			win = SDL_CreateWindow(glGlobals.winTitle, glGlobals.winWidth, glGlobals.winHeight, SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL);
+		if(win == nil)
+			continue;
+		// some drivers only refuse a profile here
+		ctx = SDL_GL_CreateContext(win);
+		if(ctx){
+			gl3Caps.gles = profiles[i].gl == SDL_GL_CONTEXT_PROFILE_ES;
+			gl3Caps.glversion = profiles[i].major*10 + profiles[i].minor;
+			break;
+		}
+		SDL_DestroyWindow(win);
+		win = nil;
+	}
+	if(win == nil){
+		RWERROR((ERR_GENERAL, SDL_GetError()));
+		return 0;
+	}
+
+	if (!((gl3Caps.gles ? gladLoadGLES2Loader : gladLoadGLLoader) ((GLADloadproc) SDL_GL_GetProcAddress, gl3Caps.glversion)) ) {
+		RWERROR((ERR_GENERAL, "gladLoadGLLoader failed"));
+		SDL_GL_DestroyContext(ctx);
+		SDL_DestroyWindow(win);
+		return 0;
+	}
+
+	if(mode->flags & VIDEOMODEEXCLUSIVE){
+		SDL_SetWindowFullscreenMode(win, &mode->mode);
+		SDL_SetWindowFullscreen(win, true);
+		SDL_ShowWindow(win);
+		SDL_SyncWindow(win);
+	}
+
+	printf("OpenGL version: %s\n", glGetString(GL_VERSION));
+
+	glGlobals.window = win;
+	glGlobals.glcontext = ctx;
+	*glGlobals.pWindow = win;
+	glGlobals.presentWidth = 0;
+	glGlobals.presentHeight = 0;
+	glGlobals.presentOffX = 0;
+	glGlobals.presentOffY = 0;
+	return 1;
+}
+
+static int
+stopSDL3(void)
+{
+	SDL_GL_DestroyContext(glGlobals.glcontext);
 	SDL_DestroyWindow(glGlobals.window);
 	return 1;
 }
@@ -2006,6 +2189,96 @@ deviceSystemSDL2(DeviceReq req, void *arg, int32 n)
 	}
 	return 1;
 }
+#elif defined(LIBRW_SDL3)
+static int
+deviceSystemSDL3(DeviceReq req, void *arg, int32 n)
+{
+	VideoMode *rwmode;
+
+	switch(req){
+	case DEVICEOPEN:
+		return openSDL3((EngineOpenParams*)arg);
+	case DEVICECLOSE:
+		return closeSDL3();
+
+	case DEVICEINIT:
+		return startSDL3() && initOpenGL();
+	case DEVICETERM:
+		return termOpenGL() && stopSDL3();
+
+	case DEVICEFINALIZE:
+		return finalizeOpenGL();
+
+
+	case DEVICEGETNUMSUBSYSTEMS:
+		return glGlobals.numDisplays;
+
+	case DEVICEGETCURRENTSUBSYSTEM:
+		return glGlobals.currentDisplay;
+
+	case DEVICESETSUBSYSTEM:
+		if(n < 0 || n >= glGlobals.numDisplays)
+			return 0;
+		if(n != glGlobals.currentDisplay){
+			glGlobals.currentDisplay = n;
+			glGlobals.currentMode = 0;
+			makeVideoModeList(glGlobals.displays[n]);
+		}
+		return 1;
+
+	case DEVICEGETSUBSSYSTEMINFO: {
+		if(n < 0 || n >= glGlobals.numDisplays)
+			return 0;
+		const char *display_name = SDL_GetDisplayName(glGlobals.displays[n]);
+		if(display_name == nil)
+			return 0;
+		strncpy(((SubSystemInfo*)arg)->name, display_name, sizeof(SubSystemInfo::name)-1);
+		((SubSystemInfo*)arg)->name[sizeof(SubSystemInfo::name)-1] = '\0';
+		return 1;
+	}
+
+
+	case DEVICEGETNUMVIDEOMODES:
+		return glGlobals.numModes;
+
+	case DEVICEGETCURRENTVIDEOMODE:
+		return glGlobals.currentMode;
+
+	case DEVICESETVIDEOMODE:
+		if(n >= glGlobals.numModes)
+			return 0;
+		glGlobals.currentMode = n;
+		return 1;
+
+	case DEVICEGETVIDEOMODEINFO:
+		rwmode = (VideoMode*)arg;
+		rwmode->width = glGlobals.modes[n].mode.w;
+		rwmode->height = glGlobals.modes[n].mode.h;
+		rwmode->depth = glGlobals.modes[n].depth;
+		rwmode->flags = glGlobals.modes[n].flags;
+		return 1;
+
+	case DEVICEGETMAXMULTISAMPLINGLEVELS:
+		{
+			GLint maxSamples;
+			glGetIntegerv(GL_MAX_SAMPLES, &maxSamples);
+			if(maxSamples == 0)
+				return 1;
+			return maxSamples;
+		}
+	case DEVICEGETMULTISAMPLINGLEVELS:
+		if(glGlobals.numSamples == 0)
+			return 1;
+		return glGlobals.numSamples;
+	case DEVICESETMULTISAMPLINGLEVELS:
+		glGlobals.numSamples = (uint32)n;
+		return 1;
+	default:
+		assert(0 && "not implemented");
+		return 0;
+	}
+	return 1;
+}
 
 #else
 
@@ -2115,6 +2388,8 @@ Device renderdevice = {
 	gl3::im3DEnd,
 #ifdef LIBRW_SDL2
 	gl3::deviceSystemSDL2
+#elif defined(LIBRW_SDL3)
+	gl3::deviceSystemSDL3
 #else
 	gl3::deviceSystemGLFW
 #endif

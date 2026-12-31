@@ -1,4 +1,4 @@
-#ifdef LIBRW_SDL2
+#ifdef LIBRW_SDL3
 
 #include <rw.h>
 #include "skeleton.h"
@@ -13,7 +13,7 @@ SDL_Window *window;
 static int keyCodeToSkKey(SDL_Keycode keycode) {
 	switch (keycode) {
 	case SDLK_SPACE: return ' ';
-	case SDLK_QUOTE: return '\'';
+	case SDLK_APOSTROPHE: return '\'';
 	case SDLK_COMMA: return ',';
 	case SDLK_MINUS: return '-';
 	case SDLK_PERIOD: return '.';
@@ -33,37 +33,37 @@ static int keyCodeToSkKey(SDL_Keycode keycode) {
 	case SDLK_SEMICOLON: return ';';
 	case SDLK_EQUALS: return '=';
 
-	case SDLK_a: return 'A';
-	case SDLK_b: return 'B';
-	case SDLK_c: return 'C';
-	case SDLK_d: return 'D';
-	case SDLK_e: return 'E';
-	case SDLK_f: return 'F';
-	case SDLK_g: return 'G';
-	case SDLK_h: return 'H';
-	case SDLK_i: return 'I';
-	case SDLK_j: return 'J';
-	case SDLK_k: return 'K';
-	case SDLK_l: return 'L';
-	case SDLK_m: return 'M';
-	case SDLK_n: return 'N';
-	case SDLK_o: return 'O';
-	case SDLK_p: return 'P';
-	case SDLK_q: return 'Q';
-	case SDLK_r: return 'R';
-	case SDLK_s: return 'S';
-	case SDLK_t: return 'T';
-	case SDLK_u: return 'U';
-	case SDLK_v: return 'V';
-	case SDLK_w: return 'W';
-	case SDLK_x: return 'X';
-	case SDLK_y: return 'Y';
-	case SDLK_z: return 'Z';
+	case SDLK_A: return 'A';
+	case SDLK_B: return 'B';
+	case SDLK_C: return 'C';
+	case SDLK_D: return 'D';
+	case SDLK_E: return 'E';
+	case SDLK_F: return 'F';
+	case SDLK_G: return 'G';
+	case SDLK_H: return 'H';
+	case SDLK_I: return 'I';
+	case SDLK_J: return 'J';
+	case SDLK_K: return 'K';
+	case SDLK_L: return 'L';
+	case SDLK_M: return 'M';
+	case SDLK_N: return 'N';
+	case SDLK_O: return 'O';
+	case SDLK_P: return 'P';
+	case SDLK_Q: return 'Q';
+	case SDLK_R: return 'R';
+	case SDLK_S: return 'S';
+	case SDLK_T: return 'T';
+	case SDLK_U: return 'U';
+	case SDLK_V: return 'V';
+	case SDLK_W: return 'W';
+	case SDLK_X: return 'X';
+	case SDLK_Y: return 'Y';
+	case SDLK_Z: return 'Z';
 
 	case SDLK_LEFTBRACKET: return '[';
 	case SDLK_BACKSLASH: return '\\';
 	case SDLK_RIGHTBRACKET: return ']';
-	case SDLK_BACKQUOTE: return '`';
+	case SDLK_GRAVE: return '`';
 	case SDLK_ESCAPE: return KEY_ESC;
 	case SDLK_RETURN: return KEY_ENTER;
 	case SDLK_TAB: return KEY_TAB;
@@ -140,67 +140,6 @@ static int keyCodeToSkKey(SDL_Keycode keycode) {
 	return KEY_NULL;
 }
 
-#if 0
-static void
-keypress(SDL_Window *window, int key, int scancode, int action, int mods)
-{
-	if(key >= 0 && key <= GLFW_KEY_LAST){
-		if(action == GLFW_RELEASE) KeyUp(keymap[key]);
-		else if(action == GLFW_PRESS)   KeyDown(keymap[key]);
-		else if(action == GLFW_REPEAT)  KeyDown(keymap[key]);
-	}
-}
-
-static void
-charinput(GLFWwindow *window, unsigned int c)
-{
-	EventHandler(CHARINPUT, (void*)(uintptr)c);
-}
-
-static void
-resize(GLFWwindow *window, int w, int h)
-{
-	rw::Rect r;
-	r.x = 0;
-	r.y = 0;
-	r.w = w;
-	r.h = h;
-	EventHandler(RESIZE, &r);
-}
-
-static void
-mousebtn(GLFWwindow *window, int button, int action, int mods)
-{
-	static int buttons = 0;
-	sk::MouseState ms;
-
-	switch(button){
-	case GLFW_MOUSE_BUTTON_LEFT:
-		if(action == GLFW_PRESS)
-			buttons |= 1;
-		else
-			buttons &= ~1;
-		break;
-	case GLFW_MOUSE_BUTTON_MIDDLE:
-		if(action == GLFW_PRESS)
-			buttons |= 2;
-		else
-			buttons &= ~2;
-		break;
-	case GLFW_MOUSE_BUTTON_RIGHT:
-		if(action == GLFW_PRESS)
-			buttons |= 4;
-		else
-			buttons &= ~4;
-		break;
-	}
-
-	sk::MouseState ms;
-	ms.buttons = buttons;
-	EventHandler(MOUSEBTN, &ms);
-}
-#endif
-
 enum mousebutton {
 BUTTON_LEFT = 0x1,
 BUTTON_MIDDLE = 0x2,
@@ -229,52 +168,48 @@ main(int argc, char *argv[])
 	SDL_Event event;
 	int mouseButtons = 0;
 
-	SDL_StartTextInput();
+	SDL_StartTextInput(window);
 
 	while(!sk::globals.quit){
 		while(SDL_PollEvent(&event)){
 			switch(event.type){
-			case SDL_QUIT:
+			case SDL_EVENT_QUIT:
 				sk::globals.quit = true;
 				break;
-			case SDL_WINDOWEVENT:
-				switch (event.window.event) {
-				case SDL_WINDOWEVENT_RESIZED: {
-					rw::Rect r;
-					SDL_GetWindowPosition(window, &r.x, &r.y);
-					r.w = event.window.data1;
-					r.h = event.window.data2;
-					EventHandler(RESIZE, &r);
-					break;
-				}
-				}
+			case SDL_EVENT_WINDOW_RESIZED: {
+				rw::Rect r;
+				SDL_GetWindowPosition(window, &r.x, &r.y);
+				r.w = event.window.data1;
+				r.h = event.window.data2;
+				EventHandler(RESIZE, &r);
 				break;
-			case SDL_KEYUP: {
-				int c = keyCodeToSkKey(event.key.keysym.sym);
+			}
+			case SDL_EVENT_KEY_UP: {
+				int c = keyCodeToSkKey(event.key.key);
 				EventHandler(KEYUP, &c);
 				break;
 			}
-			case SDL_KEYDOWN: {
-				int c = keyCodeToSkKey(event.key.keysym.sym);
+			case SDL_EVENT_KEY_DOWN: {
+				int c = keyCodeToSkKey(event.key.key);
 				EventHandler(KEYDOWN, &c);
 				break;
 			}
-			case SDL_TEXTINPUT: {
-				char *c = event.text.text;
+			case SDL_EVENT_TEXT_INPUT: {
+				const char *c = event.text.text;
 				while (int ci = *c) {
 					EventHandler(CHARINPUT, (void*)(uintptr)ci);
 					++c;
 				}
 				break;
 			}
-			case SDL_MOUSEMOTION: {
+			case SDL_EVENT_MOUSE_MOTION: {
 				sk::MouseState ms;
 				ms.posx = event.motion.x;
 				ms.posy = event.motion.y;
 				EventHandler(MOUSEMOVE, &ms);
 				break;
 			}
-			case SDL_MOUSEBUTTONDOWN: {
+			case SDL_EVENT_MOUSE_BUTTON_DOWN: {
 				switch (event.button.button) {
 				case SDL_BUTTON_LEFT: mouseButtons |= BUTTON_LEFT; break;
 				case SDL_BUTTON_MIDDLE: mouseButtons |= BUTTON_MIDDLE; break;
@@ -285,7 +220,7 @@ main(int argc, char *argv[])
 				EventHandler(MOUSEBTN, &ms);
 				break;
 			}
-			case SDL_MOUSEBUTTONUP: {
+			case SDL_EVENT_MOUSE_BUTTON_UP: {
 				switch (event.button.button) {
 				case SDL_BUTTON_LEFT: mouseButtons &= ~BUTTON_LEFT; break;
 				case SDL_BUTTON_MIDDLE: mouseButtons &= ~BUTTON_MIDDLE; break;
@@ -306,7 +241,7 @@ main(int argc, char *argv[])
 		lastTicks = currTicks;
 	}
 
-	SDL_StopTextInput();
+	SDL_StopTextInput(window);
 
 	EventHandler(RWTERMINATE, nil);
 
