@@ -69,6 +69,7 @@ struct GlGlobals
 	int winWidth, winHeight;
 	const char *winTitle;
 	uint32 numSamples;
+	int refreshRate;	// for exclusive modes, 0 = highest
 };
 
 extern GlGlobals glGlobals;

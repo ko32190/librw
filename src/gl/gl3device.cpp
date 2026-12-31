@@ -1402,6 +1402,16 @@ clearCamera(Camera *cam, RGBA *col, uint32 mode)
 		glDisable(GL_SCISSOR_TEST);
 }
 
+#ifdef LIBRW_SDL3
+static void
+setVSynchInterval(int interval)
+{
+	// Not every driver can do 2, and we don't want to lose vsync then
+	if(!SDL_GL_SetSwapInterval(interval) && interval > 1)
+		SDL_GL_SetSwapInterval(1);
+}
+#endif
+
 static void
 showRaster(Raster *raster, uint32 flags)
 {
@@ -1410,13 +1420,17 @@ showRaster(Raster *raster, uint32 flags)
 
 #if defined(LIBRW_SDL2) || defined(LIBRW_SDL3)
 	if(flags & Raster::FLIPWAITVSYNCH)
+#ifdef LIBRW_SDL3
+		setVSynchInterval(flags & Raster::FLIPHALFVSYNCH ? 2 : 1);
+#else
 		SDL_GL_SetSwapInterval(1);
+#endif
 	else
 		SDL_GL_SetSwapInterval(0);
 	SDL_GL_SwapWindow(glGlobals.window);
 #else
 	if(flags & Raster::FLIPWAITVSYNCH)
-		glfwSwapInterval(1);
+		glfwSwapInterval(flags & Raster::FLIPHALFVSYNCH ? 2 : 1);
 	else
 		glfwSwapInterval(0);
 	glfwSwapBuffers(glGlobals.window);
@@ -1447,6 +1461,22 @@ rasterRenderFast(Raster *raster, int32 x, int32 y)
 		break;
 	}
 	return 0;
+}
+
+// Keeps rates sorted and without duplicates
+static int
+addRefreshRate(int32 *rates, int num, int32 rate)
+{
+	int i, j;
+	if(rate <= 0 || num >= Engine::MAXREFRESHRATES)
+		return num;
+	for(i = 0; i < num && rates[i] < rate; i++);
+	if(i < num && rates[i] == rate)
+		return num;
+	for(j = num; j > i; j--)
+		rates[j] = rates[j-1];
+	rates[i] = rate;
+	return num+1;
 }
 
 #ifdef LIBRW_SDL2
@@ -1661,6 +1691,66 @@ makeVideoModeList(SDL_DisplayID display)
 }
 
 static int
+getRefreshRates(int32 *rates, int32 n)
+{
+	SDL_DisplayMode **modes;
+	int i, numModes, num = 0;
+
+	if(n < 0 || n >= glGlobals.numModes || !(glGlobals.modes[n].flags & VIDEOMODEEXCLUSIVE))
+		return 0;
+	numModes = 0;
+	modes = SDL_GetFullscreenDisplayModes(glGlobals.displays[glGlobals.currentDisplay], &numModes);
+	for(i = 0; i < numModes; i++)
+		if(modes[i]->w == glGlobals.modes[n].mode.w &&
+		   modes[i]->h == glGlobals.modes[n].mode.h &&
+		   modes[i]->format == glGlobals.modes[n].mode.format)
+			num = addRefreshRate(rates, num, SDL_lroundf(modes[i]->refresh_rate));
+	SDL_free(modes);
+	return num;
+}
+
+// Replaces mode with the one that has the wanted refresh rate, if there is one
+static void
+findRefreshRate(SDL_DisplayMode *mode, int32 rate)
+{
+	SDL_DisplayMode **modes;
+	int i, numModes = 0;
+
+	if(rate <= 0)
+		return;
+	modes = SDL_GetFullscreenDisplayModes(glGlobals.displays[glGlobals.currentDisplay], &numModes);
+	for(i = 0; i < numModes; i++)
+		if(modes[i]->w == mode->w && modes[i]->h == mode->h && modes[i]->format == mode->format &&
+		   SDL_lroundf(modes[i]->refresh_rate) == rate){
+			*mode = *modes[i];
+			break;
+		}
+	SDL_free(modes);
+}
+
+// SDL_CreateWindow can't choose the monitor
+static SDL_Window*
+createWindow(int width, int height, bool exclusive)
+{
+	SDL_Window *win;
+	Sint64 pos = SDL_WINDOWPOS_UNDEFINED_DISPLAY(glGlobals.displays[glGlobals.currentDisplay]);
+	SDL_PropertiesID props = SDL_CreateProperties();
+
+	SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, glGlobals.winTitle);
+	SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, pos);
+	SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, pos);
+	SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, width);
+	SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, height);
+	SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
+	SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_OPENGL_BOOLEAN, true);
+	// shown when it has its mode, so that the desktop mode isn't used first
+	SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN, exclusive);
+	win = SDL_CreateWindowWithProperties(props);
+	SDL_DestroyProperties(props);
+	return win;
+}
+
+static int
 openSDL3(EngineOpenParams *openparams)
 {
 	glGlobals.winWidth = openparams->width;
@@ -1732,10 +1822,9 @@ startSDL3(void)
 		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, profiles[i].minor);
 
 		if(mode->flags & VIDEOMODEEXCLUSIVE)
-			// shown when it has its mode, so that the desktop mode isn't used first
-			win = SDL_CreateWindow(glGlobals.winTitle, mode->mode.w, mode->mode.h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+			win = createWindow(mode->mode.w, mode->mode.h, true);
 		else
-			win = SDL_CreateWindow(glGlobals.winTitle, glGlobals.winWidth, glGlobals.winHeight, SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL);
+			win = createWindow(glGlobals.winWidth, glGlobals.winHeight, false);
 		if(win == nil)
 			continue;
 		// some drivers only refuse a profile here
@@ -1761,7 +1850,9 @@ startSDL3(void)
 	}
 
 	if(mode->flags & VIDEOMODEEXCLUSIVE){
-		SDL_SetWindowFullscreenMode(win, &mode->mode);
+		SDL_DisplayMode exclusiveMode = mode->mode;
+		findRefreshRate(&exclusiveMode, glGlobals.refreshRate);
+		SDL_SetWindowFullscreenMode(win, &exclusiveMode);
 		SDL_SetWindowFullscreen(win, true);
 		SDL_ShowWindow(win);
 		SDL_SyncWindow(win);
@@ -1839,6 +1930,36 @@ makeVideoModeList(GLFWmonitor *monitor)
 }
 
 static int
+getRefreshRates(int32 *rates, int32 n)
+{
+	const GLFWvidmode *modes;
+	int i, numModes, num = 0;
+
+	if(n < 0 || n >= glGlobals.numModes || !(glGlobals.modes[n].flags & VIDEOMODEEXCLUSIVE))
+		return 0;
+	modes = glfwGetVideoModes(glGlobals.monitor, &numModes);
+	for(i = 0; i < numModes; i++)
+		if(modes[i].width == glGlobals.modes[n].mode.width &&
+		   modes[i].height == glGlobals.modes[n].mode.height &&
+		   modes[i].redBits == glGlobals.modes[n].mode.redBits &&
+		   modes[i].greenBits == glGlobals.modes[n].mode.greenBits &&
+		   modes[i].blueBits == glGlobals.modes[n].mode.blueBits)
+			num = addRefreshRate(rates, num, modes[i].refreshRate);
+	return num;
+}
+
+static bool
+hasRefreshRate(int32 mode, int32 rate)
+{
+	int32 rates[Engine::MAXREFRESHRATES];
+	int num = getRefreshRates(rates, mode);
+	for(int i = 0; i < num; i++)
+		if(rates[i] == rate)
+			return true;
+	return false;
+}
+
+static int
 openGLFW(EngineOpenParams *openparams)
 {
 	glGlobals.winWidth = openparams->width;
@@ -1855,6 +1976,7 @@ openGLFW(EngineOpenParams *openparams)
 	}
 
 	glGlobals.monitor = glfwGetMonitors(&glGlobals.numMonitors)[0];
+	glGlobals.currentMonitor = 0;
 
 	makeVideoModeList(glGlobals.monitor);
 
@@ -1897,7 +2019,13 @@ startGLFW(void)
 	glfwWindowHint(GLFW_RED_BITS, mode->mode.redBits);
 	glfwWindowHint(GLFW_GREEN_BITS, mode->mode.greenBits);
 	glfwWindowHint(GLFW_BLUE_BITS, mode->mode.blueBits);
-	glfwWindowHint(GLFW_REFRESH_RATE, mode->mode.refreshRate);
+	int refreshRate = mode->mode.refreshRate;
+	if(hasRefreshRate(glGlobals.currentMode, glGlobals.refreshRate))
+		refreshRate = glGlobals.refreshRate;
+	glfwWindowHint(GLFW_REFRESH_RATE, refreshRate);
+	// Some window managers put a full screen window on the monitor it's on already, so it has to be moved first
+	bool moveFirst = mode->flags & VIDEOMODEEXCLUSIVE && glGlobals.currentMonitor != 0;
+	glfwWindowHint(GLFW_VISIBLE, moveFirst ? GLFW_FALSE : GLFW_TRUE);
 	
 	// GLX will round up to 2x or 4x if you ask for multisampling on with 1 sample
 	// So only apply the SAMPLES hint if we actually want multisampling
@@ -1911,7 +2039,7 @@ startGLFW(void)
 		glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, profiles[i].minor);
 
 		if(mode->flags & VIDEOMODEEXCLUSIVE)
-			win = glfwCreateWindow(mode->mode.width, mode->mode.height, glGlobals.winTitle, glGlobals.monitor, nil);
+			win = glfwCreateWindow(mode->mode.width, mode->mode.height, glGlobals.winTitle, moveFirst ? nil : glGlobals.monitor, nil);
 		else
 			win = glfwCreateWindow(glGlobals.winWidth, glGlobals.winHeight, glGlobals.winTitle, nil, nil);
 		if(win){
@@ -1931,6 +2059,14 @@ startGLFW(void)
 		RWERROR((ERR_GENERAL, "gladLoadGLLoader failed"));
 		glfwDestroyWindow(win);
 		return 0;
+	}
+
+	if(moveFirst){
+		int x, y;
+		glfwGetMonitorPos(glGlobals.monitor, &x, &y);
+		glfwSetWindowPos(win, x, y);
+		glfwSetWindowMonitor(win, glGlobals.monitor, 0, 0, mode->mode.width, mode->mode.height, refreshRate);
+		glfwShowWindow(win);
 	}
 
 	printf("OpenGL version: %s\n", glGetString(GL_VERSION));
@@ -2194,6 +2330,9 @@ static int
 deviceSystemSDL3(DeviceReq req, void *arg, int32 n)
 {
 	VideoMode *rwmode;
+	MonitorRect *rect;
+	SDL_Rect bounds;
+	const SDL_DisplayMode *current;
 
 	switch(req){
 	case DEVICEOPEN:
@@ -2273,6 +2412,26 @@ deviceSystemSDL3(DeviceReq req, void *arg, int32 n)
 	case DEVICESETMULTISAMPLINGLEVELS:
 		glGlobals.numSamples = (uint32)n;
 		return 1;
+
+	case DEVICEGETMONITORRECT:
+		if(n < 0 || n >= glGlobals.numDisplays || !SDL_GetDisplayBounds(glGlobals.displays[n], &bounds))
+			return 0;
+		rect = (MonitorRect*)arg;
+		rect->x = bounds.x;
+		rect->y = bounds.y;
+		rect->width = bounds.w;
+		rect->height = bounds.h;
+		return 1;
+	case DEVICEGETREFRESHRATES:
+		return getRefreshRates((int32*)arg, n);
+	case DEVICESETREFRESHRATE:
+		glGlobals.refreshRate = n;
+		return 1;
+	case DEVICEGETCURRENTREFRESHRATE:
+		current = SDL_GetCurrentDisplayMode(glGlobals.displays[glGlobals.currentDisplay]);
+		return current ? SDL_lroundf(current->refresh_rate) : 0;
+	case DEVICEGETMAXVSYNCHINTERVAL:
+		return 2;
 	default:
 		assert(0 && "not implemented");
 		return 0;
@@ -2286,7 +2445,9 @@ static int
 deviceSystemGLFW(DeviceReq req, void *arg, int32 n)
 {
 	GLFWmonitor **monitors;
+	const GLFWvidmode *current;
 	VideoMode *rwmode;
+	MonitorRect *rect;
 
 	switch(req){
 	case DEVICEOPEN:
@@ -2313,8 +2474,12 @@ deviceSystemGLFW(DeviceReq req, void *arg, int32 n)
 		monitors = glfwGetMonitors(&glGlobals.numMonitors);
 		if(n >= glGlobals.numMonitors)
 			return 0;
-		glGlobals.currentMonitor = n;
-		glGlobals.monitor = monitors[glGlobals.currentMonitor];
+		if(n != glGlobals.currentMonitor){
+			glGlobals.currentMonitor = n;
+			glGlobals.monitor = monitors[glGlobals.currentMonitor];
+			glGlobals.currentMode = 0;
+			makeVideoModeList(glGlobals.monitor);
+		}
 		return 1;
 
 	case DEVICEGETSUBSSYSTEMINFO:
@@ -2360,6 +2525,26 @@ deviceSystemGLFW(DeviceReq req, void *arg, int32 n)
 	case DEVICESETMULTISAMPLINGLEVELS:
 		glGlobals.numSamples = (uint32)n;
 		return 1;
+
+	case DEVICEGETMONITORRECT:
+		monitors = glfwGetMonitors(&glGlobals.numMonitors);
+		if(n < 0 || n >= glGlobals.numMonitors || (current = glfwGetVideoMode(monitors[n])) == nil)
+			return 0;
+		rect = (MonitorRect*)arg;
+		glfwGetMonitorPos(monitors[n], &rect->x, &rect->y);
+		rect->width = current->width;
+		rect->height = current->height;
+		return 1;
+	case DEVICEGETREFRESHRATES:
+		return getRefreshRates((int32*)arg, n);
+	case DEVICESETREFRESHRATE:
+		glGlobals.refreshRate = n;
+		return 1;
+	case DEVICEGETCURRENTREFRESHRATE:
+		current = glfwGetVideoMode(glGlobals.monitor);
+		return current ? current->refreshRate : 0;
+	case DEVICEGETMAXVSYNCHINTERVAL:
+		return 2;
 	default:
 		assert(0 && "not implemented");
 		return 0;

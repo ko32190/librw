@@ -219,7 +219,12 @@ struct RasterLevels
 
 struct Raster
 {
-	enum { FLIPWAITVSYNCH = 1 };
+	enum {
+		FLIPWAITVSYNCH = 1,
+		// together with FLIPWAITVSYNCH: only flip every second time,
+		// if Engine::getMaxVSynchInterval() is at least 2
+		FLIPHALFVSYNCH = 2
+	};
 
 	PLUGINBASE
 	int32 platform;

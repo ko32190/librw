@@ -37,6 +37,7 @@ struct D3d9Globals
 	DisplayMode startMode;
 	
 	uint32 msLevel;
+	int refreshRate;	// for exclusive modes, 0 = default
 
 	D3DPRESENT_PARAMETERS present;
 

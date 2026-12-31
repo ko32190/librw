@@ -1340,10 +1340,19 @@ clearCamera(Camera *cam, RGBA *col, uint32 mode)
 	d3ddevice->Clear(0, nil, mode, c, 1.0f, 0);
 }
 
+static int
+getMaxVSynchInterval(void)
+{
+	// D3D9 doesn't allow it in a window
+	return !d3d9Globals.present.Windowed && d3d9Globals.caps.PresentationIntervals & D3DPRESENT_INTERVAL_TWO ? 2 : 1;
+}
+
 static void
 showRaster(Raster *raster, uint32 flag)
 {
 	UINT interval = flag & Raster::FLIPWAITVSYNCH ? D3DPRESENT_INTERVAL_ONE : D3DPRESENT_INTERVAL_IMMEDIATE;
+	if(interval == D3DPRESENT_INTERVAL_ONE && flag & Raster::FLIPHALFVSYNCH && getMaxVSynchInterval() >= 2)
+		interval = D3DPRESENT_INTERVAL_TWO;
 	if(d3d9Globals.present.PresentationInterval != interval){
 		d3d9Globals.present.PresentationInterval = interval;
 		releaseVideoMemory();
@@ -1504,6 +1513,51 @@ makeVideoModeList(void)
 	}
 }
 
+// Keeps rates sorted and without duplicates
+static int
+addRefreshRate(int32 *rates, int num, int32 rate)
+{
+	int i, j;
+	if(rate <= 0 || num >= Engine::MAXREFRESHRATES)
+		return num;
+	for(i = 0; i < num && rates[i] < rate; i++);
+	if(i < num && rates[i] == rate)
+		return num;
+	for(j = num; j > i; j--)
+		rates[j] = rates[j-1];
+	rates[i] = rate;
+	return num+1;
+}
+
+static int
+getRefreshRates(int32 *rates, int32 n)
+{
+	D3DDISPLAYMODE mode;
+	int i, numModes, num = 0;
+
+	if(n < 0 || n >= d3d9Globals.numModes || !(d3d9Globals.modes[n].flags & VIDEOMODEEXCLUSIVE))
+		return 0;
+	D3DFORMAT format = d3d9Globals.modes[n].mode.Format;
+	numModes = d3d9Globals.d3d9->GetAdapterModeCount(d3d9Globals.adapter, format);
+	for(i = 0; i < numModes; i++)
+		if(d3d9Globals.d3d9->EnumAdapterModes(d3d9Globals.adapter, format, i, &mode) == D3D_OK &&
+		   mode.Width == d3d9Globals.modes[n].mode.Width &&
+		   mode.Height == d3d9Globals.modes[n].mode.Height)
+			num = addRefreshRate(rates, num, mode.RefreshRate);
+	return num;
+}
+
+static bool
+hasRefreshRate(int32 mode, int32 rate)
+{
+	int32 rates[Engine::MAXREFRESHRATES];
+	int num = getRefreshRates(rates, mode);
+	for(int i = 0; i < num; i++)
+		if(rates[i] == rate)
+			return true;
+	return false;
+}
+
 static int
 openD3D(EngineOpenParams *params)
 {
@@ -1610,6 +1664,8 @@ startD3D(void)
 	d3d9Globals.present.AutoDepthStencilFormat     = zformat;
 	d3d9Globals.present.Flags                      = 0;
 	d3d9Globals.present.FullScreen_RefreshRateInHz = D3DPRESENT_RATE_DEFAULT;
+	if(!windowed && hasRefreshRate(d3d9Globals.currentMode, d3d9Globals.refreshRate))
+		d3d9Globals.present.FullScreen_RefreshRateInHz = d3d9Globals.refreshRate;
 //	d3d9Globals.present.PresentationInterval       = D3DPRESENT_INTERVAL_ONE;
 	d3d9Globals.present.PresentationInterval       = D3DPRESENT_INTERVAL_IMMEDIATE;
 
@@ -1914,6 +1970,9 @@ deviceSystem(DeviceReq req, void *arg, int32 n)
 {
 	D3DADAPTER_IDENTIFIER9 adapter;
 	VideoMode *rwmode;
+	MonitorRect *rect;
+	MONITORINFO monitorInfo;
+	D3DDISPLAYMODE mode;
 
 	switch(req){
 	case DEVICEOPEN:
@@ -1993,6 +2052,30 @@ deviceSystem(DeviceReq req, void *arg, int32 n)
 	case DEVICESETMULTISAMPLINGLEVELS:
 		d3d9Globals.msLevel = (uint32)n;
 		return 1;
+
+	case DEVICEGETMONITORRECT:
+		if(n < 0 || n >= d3d9Globals.numAdapters)
+			return 0;
+		monitorInfo.cbSize = sizeof(monitorInfo);
+		if(!GetMonitorInfo(d3d9Globals.d3d9->GetAdapterMonitor(n), &monitorInfo))
+			return 0;
+		rect = (MonitorRect*)arg;
+		rect->x = monitorInfo.rcMonitor.left;
+		rect->y = monitorInfo.rcMonitor.top;
+		rect->width = monitorInfo.rcMonitor.right - monitorInfo.rcMonitor.left;
+		rect->height = monitorInfo.rcMonitor.bottom - monitorInfo.rcMonitor.top;
+		return 1;
+	case DEVICEGETREFRESHRATES:
+		return getRefreshRates((int32*)arg, n);
+	case DEVICESETREFRESHRATE:
+		d3d9Globals.refreshRate = n;
+		return 1;
+	case DEVICEGETCURRENTREFRESHRATE:
+		if(d3d9Globals.d3d9->GetAdapterDisplayMode(d3d9Globals.adapter, &mode) != D3D_OK)
+			return 0;
+		return mode.RefreshRate;
+	case DEVICEGETMAXVSYNCHINTERVAL:
+		return getMaxVSynchInterval();
 	}
 	return 1;
 }

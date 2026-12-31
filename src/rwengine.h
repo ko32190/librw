@@ -34,6 +34,13 @@ enum DeviceReq
 	DEVICEGETMULTISAMPLINGLEVELS,
 	DEVICESETMULTISAMPLINGLEVELS,
 
+	// Display. The SDL2 device (Android) doesn't have these
+	DEVICEGETMONITORRECT,
+	DEVICEGETREFRESHRATES,
+	DEVICESETREFRESHRATE,
+	DEVICEGETCURRENTREFRESHRATE,
+	DEVICEGETMAXVSYNCHINTERVAL,
+
 };
 
 typedef int DeviceSystem(DeviceReq req, void *arg, int32 n);
@@ -142,6 +149,16 @@ enum VideoModeFlags
 	VIDEOMODEEXCLUSIVE = 1
 };
 
+// Engine has the display functions below (getMonitorRect and so on)
+#define LIBRW_DISPLAY_OPTIONS
+
+// Position and size on the desktop
+struct MonitorRect
+{
+	int32 x, y;
+	int32 width, height;
+};
+
 struct VideoMode
 {
 	int32 width;
@@ -197,6 +214,19 @@ struct Engine
 	static uint32 getMaxMultiSamplingLevels(void);
 	static uint32 getMultiSamplingLevels(void);
 	static bool32 setMultiSamplingLevels(uint32 levels);
+
+	enum { MAXREFRESHRATES = 32 };
+	// Monitor of a sub system
+	static MonitorRect *getMonitorRect(MonitorRect *rect, int32 subsys);
+	// Fills in rates of an exclusive mode in ascending order and returns how many there are
+	static int32 getRefreshRates(int32 rates[MAXREFRESHRATES], int32 mode);
+	// For exclusive modes, has to be set before the engine is started.
+	// 0 leaves it to the device, which also happens if the mode doesn't have this rate
+	static bool32 setRefreshRate(int32 rate);
+	// Of the monitor we're on, 0 if not known
+	static int32 getCurrentRefreshRate(void);
+	// 2 if FLIPHALFVSYNCH works. Only known after the engine was started
+	static int32 getMaxVSynchInterval(void);
 
 	static PluginList s_plglist;
 	static int32 registerPlugin(int32 size, uint32 id,

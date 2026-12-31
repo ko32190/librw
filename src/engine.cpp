@@ -449,6 +449,38 @@ Engine::setMultiSamplingLevels(uint32 levels)
 	return engine->device.system(DEVICESETMULTISAMPLINGLEVELS, nil, levels);
 }
 
+MonitorRect*
+Engine::getMonitorRect(MonitorRect *rect, int32 subsys)
+{
+	if(engine->device.system(DEVICEGETMONITORRECT, rect, subsys))
+		return rect;
+	return nil;
+}
+
+int32
+Engine::getRefreshRates(int32 rates[MAXREFRESHRATES], int32 mode)
+{
+	return engine->device.system(DEVICEGETREFRESHRATES, rates, mode);
+}
+
+bool32
+Engine::setRefreshRate(int32 rate)
+{
+	return engine->device.system(DEVICESETREFRESHRATE, nil, rate);
+}
+
+int32
+Engine::getCurrentRefreshRate(void)
+{
+	return engine->device.system(DEVICEGETCURRENTREFRESHRATE, nil, 0);
+}
+
+int32
+Engine::getMaxVSynchInterval(void)
+{
+	return engine->device.system(DEVICEGETMAXVSYNCHINTERVAL, nil, 0);
+}
+
 
 namespace null {
 
