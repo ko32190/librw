@@ -36,12 +36,22 @@ LIBRW = [
 	("fill_PS", "fill_PS", []),
 	("present_PS", "present_PS", []),
 	("mip_PS", "mip_PS", []),
+	("screen_VS", "screen_VS", []),
+	("motion_VS", "motion_VS", []),
+	("motionSkin_VS", "motion_VS", ["SKIN"]),
+	("motion_PS", "motion_PS", []),
+	("motionCamera_PS", "motionCamera_PS", []),
+	("motionView_PS", "motionView_PS", []),
+	("motionViewDepth_PS", "motionView_PS", ["VIEW_DEPTH"]),
+	("motionViewError_PS", "motionView_PS", ["VIEW_ERROR"]),
 ]
 
 # With HDR the frame buffer has values above 1.0. The usual ones limited what comes out of a shader
 # before it was blended, and that's what the game was made for. So only adding light can go above 1.0,
 # and shaders for the whole picture. Those have this in the source:
 UNLIMITED = "// can be above 1.0"
+# And this if it doesn't make colours at all
+NOCOLOR = "// can be anything"
 
 LIMIT = """
 #undef main
@@ -120,6 +130,8 @@ def make(srcdir, outdir, name, source, defines, array, ext):
 	else:
 		argtype = re.search(r"\bmain\(\s*(\w+)", text).group(1)
 		limit = "float4(max((c).rgb, 0.0), saturate((c).a))" if UNLIMITED in text else "saturate(c)"
+		if NOCOLOR in text:
+			limit = "(c)"
 		text = "#define main shaderMain\n#define LIMIT(c) " + limit + "\n" + text
 		data = compile(srcdir, name, text + LIMIT % argtype, vertex, defines)
 		data += compile(srcdir, name, text + ALPHATEST % argtype, vertex, defines)

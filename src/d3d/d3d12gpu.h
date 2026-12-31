@@ -253,7 +253,7 @@ struct GpuDevice : public GpuObject
 	// Device
 	HRESULT CreateBuffer(const D3D11_BUFFER_DESC *desc, const D3D11_SUBRESOURCE_DATA *init, GpuBuffer **buffer);
 	HRESULT CreateTexture2D(const D3D11_TEXTURE2D_DESC *desc, const D3D11_SUBRESOURCE_DATA *init, GpuTexture **texture);
-	HRESULT CreateShaderResourceView(GpuTexture *texture, const void*, GpuTextureView **view);
+	HRESULT CreateShaderResourceView(GpuTexture *texture, const D3D11_SHADER_RESOURCE_VIEW_DESC *desc, GpuTextureView **view);
 	HRESULT CreateRenderTargetView(GpuTexture *texture, const D3D11_RENDER_TARGET_VIEW_DESC *desc, GpuTargetView **view);
 	HRESULT CreateDepthStencilView(GpuTexture *texture, const void*, GpuDepthView **view);
 	HRESULT CreateVertexShader(const void *code, SIZE_T size, const void*, GpuVertexShader **shader);

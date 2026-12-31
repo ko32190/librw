@@ -886,7 +886,7 @@ GpuDevice::CreateTexture2D(const D3D11_TEXTURE2D_DESC *desc, const D3D11_SUBRESO
 		}
 		if(FAILED(hr)){
 			fillHeapProperties(&props, D3D12_HEAP_TYPE_DEFAULT);
-			hr = d3d->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc12, t->state, depth ? &clear : NULL,
+			hr = d3d->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc12, t->state, depth && desc->Format != DXGI_FORMAT_R24G8_TYPELESS ? &clear : NULL,
 				__uuidof(ID3D12Resource), (void**)&t->resource);
 			if(FAILED(hr))
 				t->resource = NULL;
@@ -923,10 +923,10 @@ newView(GpuDevice *device, GpuDescriptors *heap, GpuTexture *texture, DXGI_FORMA
 }
 
 HRESULT
-GpuDevice::CreateShaderResourceView(GpuTexture *texture, const void*, GpuTextureView **out)
+GpuDevice::CreateShaderResourceView(GpuTexture *texture, const D3D11_SHADER_RESOURCE_VIEW_DESC *d, GpuTextureView **out)
 {
 	D3D12_SHADER_RESOURCE_VIEW_DESC desc;
-	GpuTextureView *view = newView<GpuTextureView>(this, &textureViews, texture, texture->desc.Format);
+	GpuTextureView *view = newView<GpuTextureView>(this, &textureViews, texture, d ? d->Format : texture->desc.Format);
 	*out = view;
 	if(view == NULL)
 		return E_OUTOFMEMORY;

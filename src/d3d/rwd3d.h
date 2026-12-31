@@ -354,6 +354,44 @@ bool32 isHDRActive(void);
 bool32 isHDRAvailable(float *peak);
 // Brightness of 1.0 in nits
 void setHDRWhite(float nits);
+
+// Motion vectors: how far everything in the picture has moved since the frame before.
+// begin has to be called before Camera::beginUpdate and before anything is drawn with the camera,
+// after beginSceneBuffer if that's used. Returns 0 if it's not possible, multisampling has to be off.
+bool32 beginMotionVectors(Camera *cam);
+// After everything that belongs to the world, the camera still has to be in use.
+// Makes the textures below, returns 0 if they couldn't be made
+bool32 endMotionVectors(Camera *cam);
+void cancelMotionVectors(Camera *cam);
+void freeMotionVectors(void);
+// Something has nothing to do with the frame before, like after a cut. Can be called any time before end
+void resetMotionVectors(void);
+// For things that jump around without looking like it
+void ignoreMotion(bool32 ignore);
+// Every atomic drawn has to go through this. The pipelines of librw do it.
+// bones are the ones for the vertex shader, 12 numbers for each
+void captureMotion(Atomic *atomic, rw::InstanceDataHeader *header, float *bones = nil, int32 numBones = 0);
+// Moves everything drawn between begin and end by less than a pixel, right and down.
+// This isn't in the motion vectors. Has to be called before begin
+void setMotionJitter(float x, float y);
+
+// Of the last frame, nil if there are none. They have the size of the scene buffer or frame buffer
+#ifdef _D3D9_H_
+// Two floating point numbers: pixels to the right and down, to where it was in the frame before
+IDirect3DTexture9 *getMotionTexture(void);
+// 0.0 is the near plane, 1.0 the far plane
+IDirect3DTexture9 *getMotionDepthTexture(void);
+#endif
+
+// Replace the picture with something that shows if they're right. Directly after end
+enum MotionView
+{
+	MOTIONVIEW_VECTORS,	// colour is the direction, brightness the speed
+	MOTIONVIEW_DEPTH,
+	MOTIONVIEW_ERROR,	// difference to the frame before moved by the vectors, black is good
+	NUM_MOTIONVIEWS
+};
+void showMotionVectors(MotionView view);
 #endif
 
 void *createVertexShader(void *csosrc);

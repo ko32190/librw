@@ -52,6 +52,9 @@ static void*
 driverClose(void *o, int32, int32)
 {
 #ifdef RW_D3D9
+#ifdef RW_D3D11
+	closeMotionVectors();
+#endif
 	destroyDefaultShaders();
 #endif
 	return o;
@@ -65,6 +68,9 @@ registerPlatformPlugins(void)
 	// shared between D3D8 and 9
 	if(nativeRasterOffset == 0)
 		registerNativeRaster();
+#ifdef RW_D3D11
+	d3d::registerMotionPlugin();
+#endif
 }
 
 void*
@@ -465,8 +471,16 @@ render(rw::ObjPipeline *rwpipe, Atomic *atomic)
 	pipe->instance(atomic);
 	assert(geo->instData != nil);
 	assert(geo->instData->platform == PLATFORM_D3D9);
-	if(pipe->renderCB)
+	if(pipe->renderCB){
+#ifdef RW_D3D11
+		d3d::numUploadedBones = 0;
+#endif
 		pipe->renderCB(atomic, (InstanceDataHeader*)geo->instData);
+#ifdef RW_D3D11
+		d3d::captureMotion(atomic, (InstanceDataHeader*)geo->instData,
+			d3d::uploadedBones, d3d::numUploadedBones);
+#endif
+	}
 }
 
 void

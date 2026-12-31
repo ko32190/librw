@@ -19,6 +19,7 @@
 
 #define NUMFANTRIANGLES 10000
 #define NUMSMALLCONSTANTS 48
+#define NUMLARGECONSTANTS 256
 
 template<typename T> static void
 safeRelease(T *&p)
@@ -106,6 +107,7 @@ getPixelSize(D3DFORMAT format)
 	switch((int)format){
 	case D3DFMT_A8R8G8B8:
 	case D3DFMT_X8R8G8B8:
+	case D3DFMT_G16R16F:	// only render targets
 		return 4;
 	case D3DFMT_R5G6B5:
 	case D3DFMT_X1R5G5B5:
@@ -128,6 +130,8 @@ getTextureFormat(D3DFORMAT format)
 	switch((int)format){
 	case D3DFMT_A16B16G16R16F:
 		return DXGI_FORMAT_R16G16B16A16_FLOAT;
+	case D3DFMT_INTZ:
+		return DXGI_FORMAT_R24G8_TYPELESS;
 	case D3DFMT_DXT1:
 		return DXGI_FORMAT_BC1_UNORM;
 	case D3DFMT_DXT2:
@@ -330,8 +334,10 @@ IDirect3DVertexBuffer9::prepare(void)
 //
 
 UINT
-IDirect3DDevice9::getTargetFormat(void)
+IDirect3DDevice9::getTargetFormat(D3DFORMAT format)
 {
+	if(format == D3DFMT_G16R16F)
+		return DXGI_FORMAT_R16G16_FLOAT;
 	return hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM;
 }
 
@@ -516,17 +522,26 @@ createTexture(IDirect3DTexture9 *tex)
 	desc.Height = tex->surfaces[0].desc.Height;
 	desc.MipLevels = autogen ? 0 : tex->numLevels;
 	desc.ArraySize = 1;
-	desc.Format = tex->usage & D3DUSAGE_RENDERTARGET ? (DXGI_FORMAT)tex->device->getTargetFormat() : getTextureFormat(tex->format);
+	desc.Format = tex->usage & D3DUSAGE_RENDERTARGET ? (DXGI_FORMAT)tex->device->getTargetFormat(tex->format) : getTextureFormat(tex->format);
 	desc.SampleDesc.Count = 1;
 	desc.Usage = D3D11_USAGE_DEFAULT;
 	desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
 	if(autogen || tex->usage & D3DUSAGE_RENDERTARGET)
 		desc.BindFlags |= D3D11_BIND_RENDER_TARGET;
+	if(tex->format == D3DFMT_INTZ)
+		desc.BindFlags |= D3D11_BIND_DEPTH_STENCIL;
 	if(autogen)
 		desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
 	hr = tex->device->device->CreateTexture2D(&desc, NULL, &tex->resource);
 	if(SUCCEEDED(hr))
-		hr = tex->device->device->CreateShaderResourceView(tex->resource, NULL, &tex->srv);
+	{
+		D3D11_SHADER_RESOURCE_VIEW_DESC view;
+		memset(&view, 0, sizeof(view));
+		view.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+		view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+		view.Texture2D.MipLevels = 1;
+		hr = tex->device->device->CreateShaderResourceView(tex->resource, tex->format == D3DFMT_INTZ ? &view : NULL, &tex->srv);
+	}
 	if(FAILED(hr)){
 		checkDevice(tex->device->device, hr);
 		tex->srv = NULL;
@@ -662,12 +677,14 @@ IDirect3DDevice9::CreateVertexShader(const DWORD *code, IDirect3DVertexShader9 *
 		for(j = 0; j < ARRAYSIZE(semantics); j++)
 			if(strcmp(name, semantics[j].name) == 0)
 				break;
-		if(j == ARRAYSIZE(semantics))
+		if(readU32(e+8) == 6)
+			;	// SV_VertexID, doesn't come from a buffer
+		else if(j == ARRAYSIZE(semantics))
 			ok = false;
 		else{
-			vs->inputs[i].usage = semantics[j].usage;
-			vs->inputs[i].usageIndex = readU32(e+4);
-			vs->inputs[i].type = readU32(e+12);
+			vs->inputs[vs->numInputs].usage = semantics[j].usage;
+			vs->inputs[vs->numInputs].usageIndex = readU32(e+4);
+			vs->inputs[vs->numInputs].type = readU32(e+12);
 			vs->numInputs++;
 		}
 	}
@@ -1133,7 +1150,7 @@ getCaps(int featureLevel, D3DCAPS9 *caps)
 	caps->MaxTextureHeight = caps->MaxTextureWidth;
 	caps->MaxAnisotropy = 16;
 	caps->MaxStreams = IDirect3DDevice9::NUMSTREAMS;
-	caps->MaxVertexShaderConst = IDirect3DDevice9::NUMVSCONSTANTS;
+	caps->MaxVertexShaderConst = NUMLARGECONSTANTS;
 	caps->VertexShaderVersion = D3DVS_VERSION(4, 0);
 	caps->PixelShaderVersion = D3DPS_VERSION(4, 0);
 	caps->NumSimultaneousRTs = 1;
@@ -1255,7 +1272,8 @@ IDirect3DDevice9::init(void)
 {
 	int i;
 	vsConstantBuffers[0] = createConstantBuffer(device, NUMSMALLCONSTANTS);
-	vsConstantBuffers[1] = createConstantBuffer(device, NUMVSCONSTANTS);
+	vsConstantBuffers[1] = createConstantBuffer(device, NUMLARGECONSTANTS);
+	vsConstantBuffers[2] = createConstantBuffer(device, NUMVSCONSTANTS);
 	vsIntConstantBuffer = createConstantBuffer(device, 3);
 	psConstantBuffer = createConstantBuffer(device, NUMPSCONSTANTS);
 	alphaTestBuffer = createConstantBuffer(device, 1);
@@ -1303,7 +1321,7 @@ IDirect3DDevice9::init(void)
 	if(FAILED(device->CreatePixelShader(present::g_ps20_main, readU32(present::g_ps20_main + 24), NULL, &presentPS)))
 		presentPS = NULL;
 
-	return vsConstantBuffers[0] && vsConstantBuffers[1] && vsIntConstantBuffer && psConstantBuffer &&
+	return vsConstantBuffers[0] && vsConstantBuffers[1] && vsConstantBuffers[2] && vsIntConstantBuffer && psConstantBuffer &&
 		alphaTestBuffer && fillVSConstants && fillPSConstants && zeroBuffer &&
 		fanIndexBuffer && fanBuffer && blackTexture && fillVS && fillPS && presentPS;
 }
@@ -1338,6 +1356,7 @@ IDirect3DDevice9::~IDirect3DDevice9(void)
 	freeStates(samplers);
 	safeRelease(vsConstantBuffers[0]);
 	safeRelease(vsConstantBuffers[1]);
+	safeRelease(vsConstantBuffers[2]);
 	safeRelease(vsIntConstantBuffer);
 	safeRelease(psConstantBuffer);
 	safeRelease(alphaTestBuffer);
@@ -1793,8 +1812,11 @@ IDirect3DDevice9::CreateTexture(UINT width, UINT height, UINT levels, DWORD usag
 	UINT i, max;
 	UINT blockSize = getBlockSize(format);
 	bool target = !!(usage & D3DUSAGE_RENDERTARGET);
+	bool depth = format == D3DFMT_INTZ;
 	*out = NULL;
-	if(width == 0 || height == 0 || blockSize == 0 && getPixelSize(format) == 0 ||
+	if(width == 0 || height == 0 || blockSize == 0 && getPixelSize(format) == 0 && !depth ||
+	   depth != !!(usage & D3DUSAGE_DEPTHSTENCIL) || depth && levels != 1 ||
+	   format == D3DFMT_G16R16F && !target ||
 	   blockSize && (width & 3 || height & 3) ||
 	   target && getPixelSize(format) != 4)
 		return D3DERR_INVALIDCALL;
@@ -1825,18 +1847,25 @@ IDirect3DDevice9::CreateTexture(UINT width, UINT height, UINT levels, DWORD usag
 		s->desc.Pool = target ? D3DPOOL_DEFAULT : D3DPOOL_MANAGED;
 		s->desc.Width = width>>i ? width>>i : 1;
 		s->desc.Height = height>>i ? height>>i : 1;
-		if(!target && !allocateSurface(s)){
+		if(!target && !depth && !allocateSurface(s)){
 			tex->Release();
 			return E_OUTOFMEMORY;
 		}
 	}
 	// The other ones are made when they're used for the first time
+	if(depth){
+		HRESULT hr = createTexture(tex);
+		if(FAILED(hr)){
+			tex->Release();
+			return hr;
+		}
+	}
 	if(target){
 		HRESULT hr = createTexture(tex);
 		for(i = 0; SUCCEEDED(hr) && i < levels; i++){
 			D3D11_RENDER_TARGET_VIEW_DESC desc;
 			memset(&desc, 0, sizeof(desc));
-			desc.Format = (DXGI_FORMAT)getTargetFormat();
+			desc.Format = (DXGI_FORMAT)getTargetFormat(format);
 			desc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
 			desc.Texture2D.MipSlice = i;
 			tex->surfaces[i].format = desc.Format;
@@ -1943,7 +1972,7 @@ createSurface(IDirect3DDevice9 *device, UINT width, UINT height, D3DFORMAT forma
 	desc.Height = height;
 	desc.MipLevels = 1;
 	desc.ArraySize = 1;
-	desc.Format = depth ? getDepthFormat(format) : (DXGI_FORMAT)device->getTargetFormat();
+	desc.Format = depth ? getDepthFormat(format) : (DXGI_FORMAT)device->getTargetFormat(format);
 	s->format = desc.Format;
 	desc.SampleDesc.Count = ms == D3DMULTISAMPLE_NONE ? 1 : ms;
 	desc.Usage = D3D11_USAGE_DEFAULT;
@@ -2077,6 +2106,17 @@ IDirect3DDevice9::StretchRect(IDirect3DSurface9 *src, const RECT *srcRect, IDire
 		dst->texture->mipsDirty = true;
 		texturesDirty = true;
 	}
+	return D3D_OK;
+}
+
+HRESULT
+IDirect3DDevice9::copyDepth(IDirect3DSurface9 *src, IDirect3DTexture9 *dst)
+{
+	if(src->dsv == NULL || src->format != DXGI_FORMAT_D24_UNORM_S8_UINT || src->desc.MultiSampleType != D3DMULTISAMPLE_NONE ||
+	   dst->format != D3DFMT_INTZ || src->desc.Width != dst->surfaces[0].desc.Width || src->desc.Height != dst->surfaces[0].desc.Height)
+		return D3DERR_INVALIDCALL;
+	context->CopyResource(dst->resource, src->resource);
+	texturesDirty = true;
 	return D3D_OK;
 }
 
@@ -2756,7 +2796,8 @@ IDirect3DDevice9::flush(D3DPRIMITIVETYPE type)
 {
 	int i;
 
-	if(renderTarget == NULL || vertexShader == NULL || pixelShader == NULL || declaration == NULL)
+	if(renderTarget == NULL || vertexShader == NULL || pixelShader == NULL ||
+	   declaration == NULL && vertexShader->numInputs)
 		return false;
 
 	flushTargets();
@@ -2837,7 +2878,7 @@ IDirect3DDevice9::flush(D3DPRIMITIVETYPE type)
 	// Only send what the shader needs, skinning needs a lot more than the others
 	UINT num = vertexShader->numConstants;
 	if(num && (vsConstantsDirty || num > vsConstantsSent)){
-		GpuBuffer *buffer = vsConstantBuffers[num > NUMSMALLCONSTANTS];
+		GpuBuffer *buffer = vsConstantBuffers[num > NUMLARGECONSTANTS ? 2 : num > NUMSMALLCONSTANTS];
 		updateBuffer(buffer, vsConstants, num*16);
 		context->VSSetConstantBuffers(0, 1, &buffer);
 		vsConstantsDirty = false;
@@ -2857,8 +2898,8 @@ IDirect3DDevice9::flush(D3DPRIMITIVETYPE type)
 	}
 
 	if(layoutDirty){
-		GpuInputLayout *layout = declaration->getLayout(vertexShader);
-		if(layout == NULL)
+		GpuInputLayout *layout = vertexShader->numInputs ? declaration->getLayout(vertexShader) : NULL;
+		if(layout == NULL && vertexShader->numInputs)
 			return false;
 		context->IASetInputLayout(layout);
 		layoutDirty = false;

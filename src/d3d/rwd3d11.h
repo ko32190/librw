@@ -274,7 +274,7 @@ struct IDirect3DDevice9 : public D3D11Object
 		NUMSTAGESTATES = 33,
 		NUMSAMPLERSTATES = 14,
 		NUMSTREAMS = 3,
-		NUMVSCONSTANTS = 256,
+		NUMVSCONSTANTS = 512,
 		NUMPSCONSTANTS = 32
 	};
 
@@ -349,7 +349,7 @@ struct IDirect3DDevice9 : public D3D11Object
 	StateCache<GpuRasterizerState> rasterizerStates;
 	StateCache<GpuSampler> samplers;
 
-	GpuBuffer *vsConstantBuffers[2];	// small and large
+	GpuBuffer *vsConstantBuffers[3];	// small, large and very large
 	GpuBuffer *vsIntConstantBuffer;
 	GpuBuffer *psConstantBuffer;
 	GpuBuffer *alphaTestBuffer;
@@ -424,12 +424,14 @@ struct IDirect3DDevice9 : public D3D11Object
 	// but then the application hears about it in the middle of that
 	void setDisplayMode(const D3DPRESENT_PARAMETERS *pp);
 	void updateMonitorInfo(void);
+	// Copies a depth buffer without multisampling to a texture with the format D3DFMT_INTZ
+	HRESULT copyDepth(IDirect3DSurface9 *src, IDirect3DTexture9 *dst);
 
 	bool init(void);
 	bool createFrameBuffer(void);
 	bool createSwapChain(void);
 	void destroySwapChain(void);
-	UINT getTargetFormat(void);
+	UINT getTargetFormat(D3DFORMAT format);
 	bool drawToSwapChain(GpuTexture *buffer);
 	bool getResolved(IDirect3DSurface9 *src);
 	void restoreDisplayMode(void);
@@ -447,6 +449,9 @@ struct IDirect3DDevice9 : public D3D11Object
 	GpuRasterizerState *getRasterizerState(DWORD cull, DWORD fill);
 	GpuSampler *getSampler(int stage);
 };
+
+// Depth that can be read by shaders. This is what the drivers for D3D9 called it
+#define D3DFMT_INTZ ((D3DFORMAT)MAKEFOURCC('I', 'N', 'T', 'Z'))
 
 // For the Flags of D3DPRESENT_PARAMETERS
 #define D3DPRESENTFLAG_HDR 0x40000000

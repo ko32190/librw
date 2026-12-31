@@ -15,6 +15,7 @@
 #include "../rwplugins.h"
 #include "rwd3d.h"
 #include "rwd3d9.h"
+#include "rwd3dimpl.h"
 
 namespace rw {
 namespace d3d9 {
@@ -283,6 +284,10 @@ uploadSkinMatrices(Atomic *a)
 		}
 	}
 	d3ddevice->SetVertexShaderConstantF(VSLOC_boneMatrices, skinMatrices, skin->numBones*3);
+#ifdef RW_D3D11
+	uploadedBones = skinMatrices;
+	numUploadedBones = skin->numBones;
+#endif
 }
 
 void

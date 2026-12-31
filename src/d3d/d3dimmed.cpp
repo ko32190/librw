@@ -111,6 +111,12 @@ im2DSetXform(void)
 	xform[1] = -2.0f/cam->frameBuffer->height;
 	xform[2] = -1.0f;
 	xform[3] = 1.0f;
+#ifdef RW_D3D11
+	float jitter[2];
+	getMotionJitter(cam, jitter);
+	xform[2] += jitter[0];
+	xform[3] += jitter[1];
+#endif
 	// TODO: should cache this...
 	d3ddevice->SetVertexShaderConstantF(VSLOC_afterLights, xform, 1);
 }

@@ -65,6 +65,17 @@ void addDynamicIB(uint32 length, IDirect3DIndexBuffer9 **buf);	// NB: don't shar
 void removeDynamicIB(IDirect3DIndexBuffer9 **buf);
 
 
+void getRenderSize(Camera *cam, int32 *width, int32 *height);
+
+#ifdef RW_D3D11
+// Motion vectors
+extern float *uploadedBones;	// by the last atomic, 12 numbers for each
+extern int32 numUploadedBones;
+void registerMotionPlugin(void);
+void getMotionJitter(Camera *cam, float *jitter);
+void closeMotionVectors(void);
+#endif
+
 int findFormatDepth(uint32 format);
 void evictD3D9Raster(Raster *raster);
 

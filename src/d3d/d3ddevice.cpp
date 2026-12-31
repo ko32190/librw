@@ -1081,6 +1081,15 @@ setViewport(Raster *fb)
 	d3ddevice->SetViewport(&vp);
 }
 
+// Size of what a camera with the frame buffer draws to
+void
+getRenderSize(Camera *cam, int32 *width, int32 *height)
+{
+	Raster *fbuf = cam->frameBuffer->parent;
+	*width = sceneBuffer.active ? sceneBuffer.width : fbuf->width;
+	*height = sceneBuffer.active ? sceneBuffer.height : fbuf->height;
+}
+
 void
 endSceneBuffer(Camera *cam)
 {
@@ -1312,6 +1321,9 @@ releaseVideoMemory(void)
 	setDepthSurface(d3d9Globals.defaultDepthSurf);
 
 	releaseSceneBuffer();
+#ifdef RW_D3D11
+	freeMotionVectors();
+#endif
 	releaseVidmemRasters();
 	releaseDynamicVBs();
 	releaseDynamicIBs();
@@ -1402,6 +1414,14 @@ beginUpdate(Camera *cam)
 		proj[15] = 1.0f;
 	}
 	proj[14] = -cam->nearPlane*proj[10];
+#ifdef RW_D3D11
+	float jitter[2];
+	getMotionJitter(cam, jitter);
+	if(cam->projection == Camera::PERSPECTIVE){
+		proj[8] += jitter[0];
+		proj[9] += jitter[1];
+	}
+#endif
 	memcpy(&cam->devProj, proj, sizeof(RawMatrix));
 //	d3ddevice->SetTransform(D3DTS_PROJECTION, (D3DMATRIX*)proj);
 
