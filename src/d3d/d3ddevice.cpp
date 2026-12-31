@@ -947,6 +947,7 @@ static struct
 	IDirect3DSurface9 *depth;
 	int32 width, height;
 	int32 fbWidth, fbHeight;	// size of the frame buffer it's used instead of
+	bool32 multisampled;	// if the frame buffer is
 	bool32 active;
 } sceneBuffer;
 
@@ -965,10 +966,12 @@ static bool32
 createSceneBuffer(void)
 {
 	const D3DPRESENT_PARAMETERS &pp = d3d9Globals.present;
+	D3DMULTISAMPLE_TYPE msType = sceneBuffer.multisampled ? pp.MultiSampleType : D3DMULTISAMPLE_NONE;
+	DWORD msQuality = sceneBuffer.multisampled ? pp.MultiSampleQuality : 0;
 	if(FAILED(d3ddevice->CreateRenderTarget(sceneBuffer.width, sceneBuffer.height, pp.BackBufferFormat,
-			pp.MultiSampleType, pp.MultiSampleQuality, FALSE, &sceneBuffer.color, nil)) ||
+			msType, msQuality, FALSE, &sceneBuffer.color, nil)) ||
 	   FAILED(d3ddevice->CreateDepthStencilSurface(sceneBuffer.width, sceneBuffer.height, pp.AutoDepthStencilFormat,
-			pp.MultiSampleType, pp.MultiSampleQuality, FALSE, &sceneBuffer.depth, nil))){
+			msType, msQuality, FALSE, &sceneBuffer.depth, nil))){
 		releaseSceneBuffer();
 		return 0;
 	}
@@ -976,17 +979,19 @@ createSceneBuffer(void)
 }
 
 bool32
-beginSceneBuffer(Camera *cam, int32 width, int32 height)
+beginSceneBuffer(Camera *cam, int32 width, int32 height, bool32 multisampled)
 {
 	Raster *fbuf = cam->frameBuffer->parent;
 	assert(!sceneBuffer.active);
 	assert(fbuf->type == Raster::CAMERA);
-	if(sceneBuffer.color == nil || sceneBuffer.width != width || sceneBuffer.height != height){
+	if(sceneBuffer.color == nil || sceneBuffer.width != width || sceneBuffer.height != height ||
+	   sceneBuffer.multisampled != multisampled){
 		freeSceneBuffer();
 		if((uint32)width > d3d9Globals.caps.MaxTextureWidth || (uint32)height > d3d9Globals.caps.MaxTextureHeight)
 			return 0;
 		sceneBuffer.width = width;
 		sceneBuffer.height = height;
+		sceneBuffer.multisampled = multisampled;
 		if(!createSceneBuffer())
 			return 0;
 	}
@@ -1088,6 +1093,22 @@ getRenderSize(Camera *cam, int32 *width, int32 *height)
 	Raster *fbuf = cam->frameBuffer->parent;
 	*width = sceneBuffer.active ? sceneBuffer.width : fbuf->width;
 	*height = sceneBuffer.active ? sceneBuffer.height : fbuf->height;
+}
+
+bool32
+isRenderMultisampled(void)
+{
+	return d3d9Globals.present.MultiSampleType != D3DMULTISAMPLE_NONE &&
+		(!sceneBuffer.active || sceneBuffer.multisampled);
+}
+
+void
+setMipBias(float bias)
+{
+	uint32 value;
+	memcpy(&value, &bias, 4);
+	for(uint32 i = 0; i < MAXNUMSTAGES; i++)
+		setSamplerState(i, D3DSAMP_MIPMAPLODBIAS, value);
 }
 
 void

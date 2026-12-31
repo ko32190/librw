@@ -451,6 +451,9 @@ struct IDirect3DDevice9 : public D3D11Object
 };
 
 // Depth that can be read by shaders. This is what the drivers for D3D9 called it
+// Not in D3D9. Textures compute shaders can write to, they're never seen by the CPU.
+// D3DFMT_L8 has one channel then, everything else is like a render target
+#define D3DUSAGE_SHADERWRITE 0x02000000L
 #define D3DFMT_INTZ ((D3DFORMAT)MAKEFOURCC('I', 'N', 'T', 'Z'))
 
 // For the Flags of D3DPRESENT_PARAMETERS

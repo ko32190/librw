@@ -66,6 +66,7 @@ void removeDynamicIB(IDirect3DIndexBuffer9 **buf);
 
 
 void getRenderSize(Camera *cam, int32 *width, int32 *height);
+bool32 isRenderMultisampled(void);
 
 #ifdef RW_D3D11
 // Motion vectors

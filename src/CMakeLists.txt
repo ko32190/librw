@@ -42,6 +42,7 @@ add_library(librw
 
     d3d/d3d11device.cpp
     d3d/d3d11motion.cpp
+    d3d/d3d12commands.cpp
     d3d/d3d12gpu.cpp
     d3d/d3d12gpu.h
     d3d/d3d8.cpp

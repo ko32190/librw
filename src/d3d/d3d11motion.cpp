@@ -169,7 +169,7 @@ beginMotionVectors(Camera *cam)
 {
 	assert(!motion.active);
 	motion.finished = 0;
-	if(cam->projection != Camera::PERSPECTIVE || d3d9Globals.present.MultiSampleType != D3DMULTISAMPLE_NONE){
+	if(cam->projection != Camera::PERSPECTIVE || isRenderMultisampled()){
 		motion.hasPrev = 0;
 		return 0;
 	}

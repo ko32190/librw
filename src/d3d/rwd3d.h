@@ -334,13 +334,30 @@ void setVertexDeclaration(void *declaration);
 #ifdef RW_D3D9
 // The scene buffer replaces the frame buffer between begin and end, and can have another size.
 // Cameras and im2d don't notice: they still use the size of the frame buffer.
-// It has the same multisampling as the frame buffer.
+// It has the same multisampling as the frame buffer, or none.
 // begin returns 0 if it can't be made, the frame buffer is used as usual then
-bool32 beginSceneBuffer(Camera *cam, int32 width, int32 height);
+bool32 beginSceneBuffer(Camera *cam, int32 width, int32 height, bool32 multisampled = 1);
 // dst has to be a camera texture of the same size
 bool32 copySceneBuffer(Raster *dst);
 void endSceneBuffer(Camera *cam);
 void freeSceneBuffer(void);
+// Below 0.0 textures are sharper than they should be. For everything that's drawn until it's set again
+void setMipBias(float bias);
+#endif
+
+#ifdef RW_D3D12
+// For libraries that put their own commands between ours, like the upscalers of the graphics card makers.
+// Pointers are to the types of D3D12, without another reference.
+void *getD3D12Device(void);
+void *beginD3D12Commands(void);	// returns the command list
+// Between begin and end. Gets an IDirect3DTexture9 ready for compute shaders and returns the resource.
+// nil if it can't be written
+void *useD3D12Texture(void *texture, bool32 write);
+void endD3D12Commands(void);
+// Until the graphics card is done with everything. Before something is destroyed that isn't ours
+void waitForD3D12(void);
+// Makes a camera texture one that useD3D12Texture can write, but that can't be drawn to anymore
+bool32 makeShaderWritable(Raster *raster, bool32 oneChannel = 0);
 #endif
 
 #ifdef RW_D3D11
@@ -357,7 +374,7 @@ void setHDRWhite(float nits);
 
 // Motion vectors: how far everything in the picture has moved since the frame before.
 // begin has to be called before Camera::beginUpdate and before anything is drawn with the camera,
-// after beginSceneBuffer if that's used. Returns 0 if it's not possible, multisampling has to be off.
+// after beginSceneBuffer if that's used. Returns 0 if it's not possible, there can't be multisampling.
 bool32 beginMotionVectors(Camera *cam);
 // After everything that belongs to the world, the camera still has to be in use.
 // Makes the textures below, returns 0 if they couldn't be made

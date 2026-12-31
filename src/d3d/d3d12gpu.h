@@ -308,6 +308,8 @@ struct GpuDevice : public GpuObject
 	bool isDone(UINT64 s) { return fence->GetCompletedValue() >= s; }
 	void wait(UINT64 s);
 	void submit(void);
+	void resetListState(void);
+	bool useOutside(GpuTexture *texture, bool write);	// for commands that aren't ours
 	ID3D12CommandAllocator *getAllocator(void);
 	void beginList(void);
 	ID3D12GraphicsCommandList *getUploadList(void);

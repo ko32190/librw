@@ -415,13 +415,13 @@ GpuDevice::getAllocator(void)
 	return a.allocator;
 }
 
+// Needed after a list was started, and after something else has put commands into it
 void
-GpuDevice::beginList(void)
+GpuDevice::resetListState(void)
 {
 	static const D3D12_RECT scissor = { 0, 0, 16384, 16384 };
 	ID3D12DescriptorHeap *heaps[2] = { tableHeap, samplerHeap };
 
-	list->Reset(getAllocator(), NULL);
 	list->SetDescriptorHeaps(2, heaps);
 	list->SetGraphicsRootSignature(rootSignature);
 	list->RSSetScissorRects(1, &scissor);
@@ -430,6 +430,13 @@ GpuDevice::beginList(void)
 	stencilDirty = topologyDirty = true;
 	memset(constantsSent, 0, sizeof(constantsSent));
 	pipelineSent = NULL;
+}
+
+void
+GpuDevice::beginList(void)
+{
+	list->Reset(getAllocator(), NULL);
+	resetListState();
 }
 
 // Give everything to the graphics card. The state stays the same
@@ -854,7 +861,9 @@ GpuDevice::CreateTexture2D(const D3D11_TEXTURE2D_DESC *desc, const D3D11_SUBRESO
 		}
 
 		hr = E_FAIL;
-		if(!target && !depth){
+		if(desc->BindFlags & D3D11_BIND_UNORDERED_ACCESS)
+			desc12.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+		else if(!target && !depth){
 			// Small textures can be put closer together
 			desc12.Alignment = D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT;
 			D3D12_RESOURCE_ALLOCATION_INFO info;
@@ -1095,6 +1104,15 @@ GpuDevice::transition(GpuTexture *t, D3D12_RESOURCE_STATES state)
 		return;
 	barrier(list, t->resource, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, t->state, state);
 	t->state = state;
+}
+
+bool
+GpuDevice::useOutside(GpuTexture *t, bool write)
+{
+	if(write && !(t->desc.BindFlags & D3D11_BIND_UNORDERED_ACCESS))
+		return false;
+	transition(t, write ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+	return true;
 }
 
 HRESULT

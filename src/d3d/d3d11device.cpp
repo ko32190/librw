@@ -528,6 +528,12 @@ createTexture(IDirect3DTexture9 *tex)
 	desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
 	if(autogen || tex->usage & D3DUSAGE_RENDERTARGET)
 		desc.BindFlags |= D3D11_BIND_RENDER_TARGET;
+	if(tex->usage & D3DUSAGE_SHADERWRITE){
+		// B8G8R8A8 can't be written by all graphics cards
+		desc.Format = tex->format == D3DFMT_L8 ? DXGI_FORMAT_R8_UNORM :
+			tex->device->hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
+		desc.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
+	}
 	if(tex->format == D3DFMT_INTZ)
 		desc.BindFlags |= D3D11_BIND_DEPTH_STENCIL;
 	if(autogen)
@@ -1813,9 +1819,11 @@ IDirect3DDevice9::CreateTexture(UINT width, UINT height, UINT levels, DWORD usag
 	UINT blockSize = getBlockSize(format);
 	bool target = !!(usage & D3DUSAGE_RENDERTARGET);
 	bool depth = format == D3DFMT_INTZ;
+	bool write = !!(usage & D3DUSAGE_SHADERWRITE);
 	*out = NULL;
 	if(width == 0 || height == 0 || blockSize == 0 && getPixelSize(format) == 0 && !depth ||
-	   depth != !!(usage & D3DUSAGE_DEPTHSTENCIL) || depth && levels != 1 ||
+	   depth != !!(usage & D3DUSAGE_DEPTHSTENCIL) || (depth || write) && levels != 1 ||
+	   write && (target || depth || blockSize) ||
 	   format == D3DFMT_G16R16F && !target ||
 	   blockSize && (width & 3 || height & 3) ||
 	   target && getPixelSize(format) != 4)
@@ -1847,13 +1855,13 @@ IDirect3DDevice9::CreateTexture(UINT width, UINT height, UINT levels, DWORD usag
 		s->desc.Pool = target ? D3DPOOL_DEFAULT : D3DPOOL_MANAGED;
 		s->desc.Width = width>>i ? width>>i : 1;
 		s->desc.Height = height>>i ? height>>i : 1;
-		if(!target && !depth && !allocateSurface(s)){
+		if(!target && !depth && !write && !allocateSurface(s)){
 			tex->Release();
 			return E_OUTOFMEMORY;
 		}
 	}
 	// The other ones are made when they're used for the first time
-	if(depth){
+	if(depth || write){
 		HRESULT hr = createTexture(tex);
 		if(FAILED(hr)){
 			tex->Release();
