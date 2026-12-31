@@ -4,11 +4,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <float.h>
+#include <math.h>
 #include <assert.h>
 
 #include "rwd3d11.h"
 #include <d3d11_1.h>
-#include <dxgi1_5.h>
+#include <dxgi1_6.h>
 
 #define NUMFANTRIANGLES 10000
 #define NUMSMALLCONSTANTS 48
@@ -119,6 +120,8 @@ static DXGI_FORMAT
 getTextureFormat(D3DFORMAT format)
 {
 	switch((int)format){
+	case D3DFMT_A16B16G16R16F:
+		return DXGI_FORMAT_R16G16B16A16_FLOAT;
 	case D3DFMT_DXT1:
 		return DXGI_FORMAT_BC1_UNORM;
 	case D3DFMT_DXT2:
@@ -129,6 +132,18 @@ getTextureFormat(D3DFORMAT format)
 		return DXGI_FORMAT_BC3_UNORM;
 	}
 	return DXGI_FORMAT_B8G8R8A8_UNORM;
+}
+
+// D3D11 only has 16 bit floats in the textures
+static BYTE
+halfToByte(WORD half)
+{
+	int exponent = half>>10 & 0x1F;
+	if(half & 0x8000 || exponent == 0)	// negative, or smaller than we can show
+		return 0;
+	if(exponent >= 15)
+		return 255;
+	return (BYTE)(ldexpf(1024 + (half & 0x3FF), exponent - 25)*255.0f + 0.5f);
 }
 
 static UINT expand4(UINT c) { return c*17; }
@@ -304,8 +319,15 @@ IDirect3DVertexBuffer9::prepare(void)
 // Surfaces and textures
 //
 
+UINT
+IDirect3DDevice9::getTargetFormat(void)
+{
+	return hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM;
+}
+
 IDirect3DSurface9::~IDirect3DSurface9(void)
 {
+	safeRelease(srv);
 	safeRelease(rtv);
 	safeRelease(dsv);
 	safeRelease(resource);
@@ -386,6 +408,8 @@ newSurfaces(IDirect3DDevice9 *device, UINT num)
 		memset(&s->desc, 0, sizeof(s->desc));
 		s->desc.Type = D3DRTYPE_SURFACE;
 		s->resource = NULL;
+		s->format = DXGI_FORMAT_UNKNOWN;
+		s->srv = NULL;
 		s->rtv = NULL;
 		s->dsv = NULL;
 		s->data = NULL;
@@ -482,7 +506,7 @@ createTexture(IDirect3DTexture9 *tex)
 	desc.Height = tex->surfaces[0].desc.Height;
 	desc.MipLevels = autogen ? 0 : tex->numLevels;
 	desc.ArraySize = 1;
-	desc.Format = getTextureFormat(tex->format);
+	desc.Format = tex->usage & D3DUSAGE_RENDERTARGET ? (DXGI_FORMAT)tex->device->getTargetFormat() : getTextureFormat(tex->format);
 	desc.SampleDesc.Count = 1;
 	desc.Usage = D3D11_USAGE_DEFAULT;
 	desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -1131,6 +1155,7 @@ IDirect3D9::CreateDevice(UINT adapter, D3DDEVTYPE, HWND focus, DWORD, D3DPRESENT
 	dev->context->AddRef();
 	dev->adapter = adapter;
 	dev->window = pp->hDeviceWindow ? pp->hDeviceWindow : focus;
+	dev->hdrWhite = 200.0f;
 	if(!dev->init() || FAILED(dev->Reset(pp))){
 		dev->Release();
 		return D3DERR_NOTAVAILABLE;
@@ -1150,6 +1175,9 @@ namespace {
 namespace fill {
 #include "shaders/d3d11/fill_VS.h"
 #include "shaders/d3d11/fill_PS.h"
+}
+namespace present {
+#include "shaders/d3d11/present_PS.h"
 }
 }
 
@@ -1236,10 +1264,12 @@ IDirect3DDevice9::init(void)
 	// the first of the two is the one without alpha test
 	if(FAILED(device->CreatePixelShader(fill::g_ps20_main, readU32(fill::g_ps20_main + 24), NULL, &fillPS)))
 		fillPS = NULL;
+	if(FAILED(device->CreatePixelShader(present::g_ps20_main, readU32(present::g_ps20_main + 24), NULL, &presentPS)))
+		presentPS = NULL;
 
 	return vsConstantBuffers[0] && vsConstantBuffers[1] && vsIntConstantBuffer && psConstantBuffer &&
 		alphaTestBuffer && fillVSConstants && fillPSConstants && zeroBuffer &&
-		fanIndexBuffer && fanBuffer && blackTexture && fillVS && fillPS;
+		fanIndexBuffer && fanBuffer && blackTexture && fillVS && fillPS && presentPS;
 }
 
 template<typename C> static void
@@ -1281,11 +1311,13 @@ IDirect3DDevice9::~IDirect3DDevice9(void)
 	safeRelease(blackTexture);
 	safeRelease(fillVS);
 	safeRelease(fillPS);
+	safeRelease(presentPS);
 	safeRelease(fillVSConstants);
 	safeRelease(fillPSConstants);
 
 	destroySwapChain();
 	restoreDisplayMode();
+	safeRelease(infoFactory);
 	safeRelease(context);
 	safeRelease(device);
 }
@@ -1382,6 +1414,57 @@ IDirect3DDevice9::TestCooperativeLevel(void)
 //
 
 // Flip model is what allows Windows to show our buffers without copying them.
+static bool
+setHDRColorSpace(IDXGISwapChain1 *swapChain)
+{
+	IDXGISwapChain3 *swapChain3;
+	UINT support = 0;
+	if(FAILED(swapChain->QueryInterface(__uuidof(IDXGISwapChain3), (void**)&swapChain3)))
+		return false;
+	bool ok = SUCCEEDED(swapChain3->CheckColorSpaceSupport(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, &support)) &&
+		support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT &&
+		SUCCEEDED(swapChain3->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020));
+	swapChain3->Release();
+	return ok;
+}
+
+// Whether Windows shows HDR on the monitor the window is on. Can change at any time.
+void
+IDirect3DDevice9::updateMonitorInfo(void)
+{
+	IDXGIAdapter1 *a;
+	IDXGIOutput *output;
+	IDXGIOutput6 *output6;
+	DXGI_OUTPUT_DESC1 desc;
+
+	HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+	if(infoFactory && monitor == infoMonitor && infoFactory->IsCurrent())
+		return;
+
+	// Old ones only know how it was when they were made
+	safeRelease(infoFactory);
+	infoMonitor = monitor;
+	monitorHDR = false;
+	monitorPeak = 0.0f;
+	if(FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void**)&infoFactory))){
+		infoFactory = NULL;
+		return;
+	}
+	for(UINT i = 0; SUCCEEDED(infoFactory->EnumAdapters1(i, &a)); i++){
+		for(UINT j = 0; SUCCEEDED(a->EnumOutputs(j, &output)); j++){
+			if(SUCCEEDED(output->QueryInterface(__uuidof(IDXGIOutput6), (void**)&output6))){
+				if(SUCCEEDED(output6->GetDesc1(&desc)) && desc.Monitor == monitor){
+					monitorHDR = desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+					monitorPeak = desc.MaxLuminance;
+				}
+				output6->Release();
+			}
+			output->Release();
+		}
+		a->Release();
+	}
+}
+
 // Only made for the first Present because nothing else can draw to the window after that,
 // and the movies in the beginning do.
 bool
@@ -1418,7 +1501,7 @@ IDirect3DDevice9::createSwapChain(void)
 		memset(&desc, 0, sizeof(desc));
 		desc.Width = present.BackBufferWidth;
 		desc.Height = present.BackBufferHeight;
-		desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+		desc.Format = swapHDR ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
 		desc.SampleDesc.Count = 1;
 		desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
 		desc.BufferCount = flip ? 3 : 1;
@@ -1428,6 +1511,11 @@ IDirect3DDevice9::createSwapChain(void)
 		allowTearing = flip && tearing;
 		desc.Flags = allowTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
 		hr = factory->CreateSwapChainForHwnd(device, window, &desc, NULL, NULL, &swapChain);
+		if(SUCCEEDED(hr) && swapHDR && !setHDRColorSpace(swapChain)){
+			// Windows would show it as an ordinary picture
+			destroySwapChain();
+			hr = E_FAIL;
+		}
 		if(SUCCEEDED(hr)){
 			swapEffect = effects[i];
 			break;
@@ -1476,15 +1564,37 @@ IDirect3DDevice9::Present(const RECT*, const RECT*, HWND, const RGNDATA*)
 		return D3DERR_DEVICELOST;
 	}
 
-	if(swapChain == NULL && !createSwapChain())
-		return D3DERR_NOTAVAILABLE;
+	bool wantHDR = false;
+	if(hdr){
+		updateMonitorInfo();
+		wantHDR = monitorHDR;
+	}
+	if(swapChain && swapHDR != wantHDR){
+		destroySwapChain();
+		dirtyAll();
+	}
+	if(swapChain == NULL){
+		swapHDR = wantHDR;
+		if(!createSwapChain() && swapHDR){
+			swapHDR = monitorHDR = false;	// until something changes
+			createSwapChain();
+		}
+		dirtyAll();
+		if(swapChain == NULL)
+			return D3DERR_NOTAVAILABLE;
+	}
 
 	hr = swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&buffer);
 	if(FAILED(hr)){
 		checkDevice(device, hr);
 		return hr;
 	}
-	if(present.MultiSampleType == D3DMULTISAMPLE_NONE)
+	if(hdr){
+		if(!drawToSwapChain(buffer)){
+			buffer->Release();
+			return D3DERR_NOTAVAILABLE;
+		}
+	}else if(present.MultiSampleType == D3DMULTISAMPLE_NONE)
 		context->CopyResource(buffer, backBuffer->resource);
 	else
 		context->ResolveSubresource(buffer, 0, backBuffer->resource, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
@@ -1501,6 +1611,52 @@ IDirect3DDevice9::Present(const RECT*, const RECT*, HWND, const RGNDATA*)
 	else if(hr == DXGI_STATUS_OCCLUDED)
 		Sleep(10);	// it didn't wait for the screen
 	return FAILED(hr) ? hr : D3D_OK;
+}
+
+// The frame buffer has another format than the screen with HDR, so it can't be copied
+bool
+IDirect3DDevice9::drawToSwapChain(ID3D11Texture2D *buffer)
+{
+	ID3D11RenderTargetView *rtv;
+	IDirect3DSurface9 *src = backBuffer;
+	if(present.MultiSampleType != D3DMULTISAMPLE_NONE){
+		if(!getResolved(backBuffer))
+			return false;
+		context->ResolveSubresource(resolved->resource, 0, backBuffer->resource, 0, (DXGI_FORMAT)backBuffer->format);
+		src = resolved;
+	}
+	HRESULT hr = device->CreateRenderTargetView(buffer, NULL, &rtv);
+	if(FAILED(hr)){
+		checkDevice(device, hr);
+		return false;
+	}
+
+	float vsdata[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	float psdata[4] = { swapHDR ? hdrWhite : 0.0f, 0.0f, 0.0f, 0.0f };
+	UINT key[4] = { D3D11_COMPARISON_ALWAYS<<4, 0, 0, 0 };
+	D3D11_VIEWPORT viewport11 = { 0.0f, 0.0f, (float)present.BackBufferWidth, (float)present.BackBufferHeight, 0.0f, 1.0f };
+	updateBuffer(fillVSConstants, vsdata, sizeof(vsdata));
+	updateBuffer(fillPSConstants, psdata, sizeof(psdata));
+	context->OMSetRenderTargets(1, &rtv, NULL);
+	context->RSSetViewports(1, &viewport11);
+	context->RSSetState(getRasterizerState(D3DCULL_NONE, D3DFILL_SOLID));
+	context->OMSetBlendState(getBlendState(false, D3D11_COLOR_WRITE_ENABLE_ALL), NULL, 0xFFFFFFFF);
+	context->OMSetDepthStencilState(getDepthState(key), 0);
+	context->IASetInputLayout(NULL);
+	context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	context->VSSetShader(fillVS, NULL, 0);
+	context->PSSetShader(presentPS, NULL, 0);
+	context->VSSetConstantBuffers(0, 1, &fillVSConstants);
+	context->PSSetConstantBuffers(0, 1, &fillPSConstants);
+	context->PSSetShaderResources(0, 1, &src->srv);
+	context->Draw(3, 0);
+
+	ID3D11ShaderResourceView *none = NULL;
+	context->PSSetShaderResources(0, 1, &none);
+	context->OMSetRenderTargets(0, NULL, NULL);
+	rtv->Release();
+	dirtyAll();
+	return true;
 }
 
 bool
@@ -1533,6 +1689,7 @@ IDirect3DDevice9::Reset(D3DPRESENT_PARAMETERS *pp)
 	safeRelease(scratchDepth);
 	safeRelease(resolved);
 	present = *pp;
+	hdr = !!(present.Flags & D3DPRESENTFLAG_HDR);
 	lost = false;
 	wasActive = false;
 
@@ -1615,9 +1772,10 @@ IDirect3DDevice9::CreateTexture(UINT width, UINT height, UINT levels, DWORD usag
 		for(i = 0; SUCCEEDED(hr) && i < levels; i++){
 			D3D11_RENDER_TARGET_VIEW_DESC desc;
 			memset(&desc, 0, sizeof(desc));
-			desc.Format = getTextureFormat(format);
+			desc.Format = (DXGI_FORMAT)getTargetFormat();
 			desc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
 			desc.Texture2D.MipSlice = i;
+			tex->surfaces[i].format = desc.Format;
 			tex->surfaces[i].resource = tex->resource;
 			tex->resource->AddRef();
 			hr = device->CreateRenderTargetView(tex->resource, &desc, &tex->surfaces[i].rtv);
@@ -1721,10 +1879,14 @@ createSurface(IDirect3DDevice9 *device, UINT width, UINT height, D3DFORMAT forma
 	desc.Height = height;
 	desc.MipLevels = 1;
 	desc.ArraySize = 1;
-	desc.Format = depth ? getDepthFormat(format) : getTextureFormat(format);
+	desc.Format = depth ? getDepthFormat(format) : (DXGI_FORMAT)device->getTargetFormat();
+	s->format = desc.Format;
 	desc.SampleDesc.Count = ms == D3DMULTISAMPLE_NONE ? 1 : ms;
 	desc.Usage = D3D11_USAGE_DEFAULT;
 	desc.BindFlags = depth ? D3D11_BIND_DEPTH_STENCIL : D3D11_BIND_RENDER_TARGET;
+	bool readable = !depth && device->hdr && ms == D3DMULTISAMPLE_NONE;	// for Present
+	if(readable)
+		desc.BindFlags |= D3D11_BIND_SHADER_RESOURCE;
 	hr = device->device->CreateTexture2D(&desc, NULL, &s->resource);
 	if(FAILED(hr))
 		s->resource = NULL;
@@ -1732,6 +1894,8 @@ createSurface(IDirect3DDevice9 *device, UINT width, UINT height, D3DFORMAT forma
 		hr = device->device->CreateDepthStencilView(s->resource, NULL, &s->dsv);
 	else
 		hr = device->device->CreateRenderTargetView(s->resource, NULL, &s->rtv);
+	if(SUCCEEDED(hr) && readable)
+		hr = device->device->CreateShaderResourceView(s->resource, NULL, &s->srv);
 	if(FAILED(hr)){
 		checkDevice(device->device, hr);
 		s->Release();
@@ -1778,6 +1942,18 @@ IDirect3DDevice9::CreateOffscreenPlainSurface(UINT width, UINT height, D3DFORMAT
 	return D3D_OK;
 }
 
+// Surface of the same size without multisampling
+bool
+IDirect3DDevice9::getResolved(IDirect3DSurface9 *src)
+{
+	if(resolved == NULL || resolved->desc.Width != src->desc.Width || resolved->desc.Height != src->desc.Height){
+		safeRelease(resolved);
+		if(FAILED(createSurface(this, src->desc.Width, src->desc.Height, src->desc.Format, D3DMULTISAMPLE_NONE, &resolved)))
+			return false;
+	}
+	return true;
+}
+
 HRESULT
 IDirect3DDevice9::StretchRect(IDirect3DSurface9 *src, const RECT *srcRect, IDirect3DSurface9 *dst, const RECT *dstRect, D3DTEXTUREFILTERTYPE)
 {
@@ -1785,7 +1961,7 @@ IDirect3DDevice9::StretchRect(IDirect3DSurface9 *src, const RECT *srcRect, IDire
 	RECT d = { 0, 0, (LONG)dst->desc.Width, (LONG)dst->desc.Height };
 	if(srcRect) s = *srcRect;
 	if(dstRect) d = *dstRect;
-	if(src->rtv == NULL || dst->rtv == NULL ||
+	if(src->rtv == NULL || dst->rtv == NULL || src->format != dst->format ||
 	   s.right - s.left != d.right - d.left || s.bottom - s.top != d.bottom - d.top)
 		return D3DERR_INVALIDCALL;
 
@@ -1811,19 +1987,15 @@ IDirect3DDevice9::StretchRect(IDirect3DSurface9 *src, const RECT *srcRect, IDire
 		return D3DERR_INVALIDCALL;
 
 	if(resolve && whole)
-		context->ResolveSubresource(dst->resource, dst->level, src->resource, src->level, DXGI_FORMAT_B8G8R8A8_UNORM);
+		context->ResolveSubresource(dst->resource, dst->level, src->resource, src->level, (DXGI_FORMAT)src->format);
 	else{
 		ID3D11Resource *from = src->resource;
 		UINT level = src->level;
 		if(resolve){
 			// can only be done for everything
-			if(resolved == NULL || resolved->desc.Width != src->desc.Width || resolved->desc.Height != src->desc.Height){
-				safeRelease(resolved);
-				HRESULT hr = createSurface(this, src->desc.Width, src->desc.Height, src->desc.Format, D3DMULTISAMPLE_NONE, &resolved);
-				if(FAILED(hr))
-					return hr;
-			}
-			context->ResolveSubresource(resolved->resource, 0, src->resource, src->level, DXGI_FORMAT_B8G8R8A8_UNORM);
+			if(!getResolved(src))
+				return D3DERR_NOTAVAILABLE;
+			context->ResolveSubresource(resolved->resource, 0, src->resource, src->level, (DXGI_FORMAT)src->format);
 			from = resolved->resource;
 			level = 0;
 		}
@@ -1862,7 +2034,7 @@ IDirect3DDevice9::GetRenderTargetData(IDirect3DSurface9 *src, IDirect3DSurface9 
 	desc.Height = src->desc.Height;
 	desc.MipLevels = 1;
 	desc.ArraySize = 1;
-	desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	desc.Format = (DXGI_FORMAT)src->format;
 	desc.SampleDesc.Count = 1;
 	desc.Usage = D3D11_USAGE_STAGING;
 	desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
@@ -1874,8 +2046,20 @@ IDirect3DDevice9::GetRenderTargetData(IDirect3DSurface9 *src, IDirect3DSurface9 
 	context->CopySubresourceRegion(staging, 0, 0, 0, 0, src->resource, src->level, NULL);
 	hr = context->Map(staging, 0, D3D11_MAP_READ, 0, &map);
 	if(SUCCEEDED(hr)){
-		for(UINT y = 0; y < desc.Height; y++)
-			memcpy(dst->data + y*dst->pitch, (BYTE*)map.pData + y*map.RowPitch, desc.Width*4);
+		for(UINT y = 0; y < desc.Height; y++){
+			BYTE *to = dst->data + y*dst->pitch;
+			const BYTE *from = (BYTE*)map.pData + y*map.RowPitch;
+			if(desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT)
+				for(UINT x = 0; x < desc.Width; x++, to += 4){
+					const WORD *half = (const WORD*)from + x*4;
+					to[0] = halfToByte(half[2]);
+					to[1] = halfToByte(half[1]);
+					to[2] = halfToByte(half[0]);
+					to[3] = halfToByte(half[3]);
+				}
+			else
+				memcpy(to, from, desc.Width*4);
+		}
 		context->Unmap(staging, 0);
 	}else
 		checkDevice(device, hr);
@@ -2244,7 +2428,7 @@ getAlphaBlend(DWORD blend)
 ID3D11BlendState*
 IDirect3DDevice9::getBlendState(bool enable, UINT writeMask)
 {
-	UINT key[4] = { writeMask, 0, 0, 0 };
+	UINT key[4] = { writeMask | (hdr ? 0x100 : 0), 0, 0, 0 };
 	if(enable){
 		key[1] = states[D3DRS_SRCBLEND];
 		key[2] = states[D3DRS_DESTBLEND];
@@ -2264,6 +2448,9 @@ IDirect3DDevice9::getBlendState(bool enable, UINT writeMask)
 	rt->BlendOp = enable ? (D3D11_BLEND_OP)key[3] : D3D11_BLEND_OP_ADD;
 	rt->SrcBlendAlpha = getAlphaBlend(rt->SrcBlend);
 	rt->DestBlendAlpha = getAlphaBlend(rt->DestBlend);
+	// Alpha still has to stay below 1.0, it's used to blend. This is the same if the old one is 0.0 or 1.0
+	if(hdr && enable && rt->DestBlendAlpha == D3D11_BLEND_ONE)
+		rt->SrcBlendAlpha = D3D11_BLEND_INV_DEST_ALPHA;
 	rt->BlendOpAlpha = rt->BlendOp;
 	rt->RenderTargetWriteMask = writeMask;
 	if(FAILED(device->CreateBlendState(&desc, &state)))

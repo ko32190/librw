@@ -34,7 +34,22 @@ LIBRW = [
 	("skin_all_VS", "skin_VS", LIGHTS),
 	("fill_VS", "fill_VS", []),
 	("fill_PS", "fill_PS", []),
+	("present_PS", "present_PS", []),
 ]
+
+# With HDR the frame buffer has values above 1.0. The usual ones limited what comes out of a shader
+# before it was blended, and that's what the game was made for. So only adding light can go above 1.0,
+# and shaders for the whole picture. Those have this in the source:
+UNLIMITED = "// can be above 1.0"
+
+LIMIT = """
+#undef main
+float4 main(%s input) : SV_Target
+{
+	float4 color = shaderMain(input);
+	return LIMIT(color);
+}
+"""
 
 # D3D11 has no alpha test. The part that does it is added here,
 # to a second shader because the first one is faster when it's not needed.
@@ -47,6 +62,7 @@ cbuffer AlphaTest : register(b1)
 float4 main(%s input) : SV_Target
 {
 	float4 color = shaderMain(input);
+	color = LIMIT(color);
 	if((round(color.a*255.0) >= alphaTest.x) != (alphaTest.y > 0.5))
 		discard;
 	return color;
@@ -73,7 +89,7 @@ def checkTextures(name, data):
 			elif op == 90:	# dcl_sampler
 				samplers.append(struct.unpack_from("<I", data, pos + 8)[0])
 			pos += size*4
-	if sorted(samplers) != sorted(textures):
+	if samplers and sorted(samplers) != sorted(textures):
 		sys.exit("%s: samplers %s but textures %s" % (name, samplers, textures))
 
 def compile(srcdir, name, text, vertex, defines):
@@ -98,10 +114,14 @@ def make(srcdir, outdir, name, source, defines, array, ext):
 	with open(os.path.join(srcdir, source + ".hlsl")) as f:
 		text = f.read()
 	vertex = source.endswith("VS")
-	data = compile(srcdir, name, text, vertex, defines)
-	if not vertex:
+	if vertex:
+		data = compile(srcdir, name, text, vertex, defines)
+	else:
 		argtype = re.search(r"\bmain\(\s*(\w+)", text).group(1)
-		data += compile(srcdir, name, "#define main shaderMain\n" + text + ALPHATEST % argtype, vertex, defines)
+		limit = "float4(max((c).rgb, 0.0), saturate((c).a))" if UNLIMITED in text else "saturate(c)"
+		text = "#define main shaderMain\n#define LIMIT(c) " + limit + "\n" + text
+		data = compile(srcdir, name, text + LIMIT % argtype, vertex, defines)
+		data += compile(srcdir, name, text + ALPHATEST % argtype, vertex, defines)
 	lines = []
 	for i in range(0, len(data), 16):
 		lines.append("\t" + "".join("0x%02x," % b for b in data[i:i+16]) + "\n")

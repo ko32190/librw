@@ -1737,11 +1737,49 @@ closeD3D(void)
 	return 1;
 }
 
+#ifdef RW_D3D11
+static bool32 hdrWanted;
+
+void
+setHDR(bool32 enable)
+{
+	hdrWanted = enable;
+}
+
+bool32
+isHDRActive(void)
+{
+	return d3ddevice && d3ddevice->hdr && isHDRAvailable(nil);
+}
+
+bool32
+isHDRAvailable(float *peak)
+{
+	if(d3ddevice == nil)
+		return 0;
+	d3ddevice->updateMonitorInfo();
+	if(peak)
+		*peak = d3ddevice->monitorPeak;
+	return d3ddevice->monitorHDR;
+}
+
+void
+setHDRWhite(float nits)
+{
+	if(d3ddevice)
+		d3ddevice->hdrWhite = nits;
+}
+#endif
+
 // Highest level that works for colour and depth and isn't above limit
 static uint32
 findMultiSampleLevel(uint32 limit, D3DFORMAT format, D3DFORMAT zformat, BOOL windowed)
 {
 	uint32 level;
+#ifdef RW_D3D11
+	if(hdrWanted)
+		format = D3DFMT_A16B16G16R16F;
+#endif
 	for(level = D3DMULTISAMPLE_16_SAMPLES; level > 1; level >>= 1)
 		if(level <= limit &&
 		   SUCCEEDED(d3d9Globals.d3d9->CheckDeviceMultiSampleType(d3d9Globals.adapter, D3DDEVTYPE_HAL,
@@ -1804,6 +1842,10 @@ setPresentParameters(void)
 	d3d9Globals.present.EnableAutoDepthStencil     = true;
 	d3d9Globals.present.AutoDepthStencilFormat     = zformat;
 	d3d9Globals.present.Flags                      = 0;
+#ifdef RW_D3D11
+	if(hdrWanted)
+		d3d9Globals.present.Flags |= D3DPRESENTFLAG_HDR;
+#endif
 	d3d9Globals.present.FullScreen_RefreshRateInHz = D3DPRESENT_RATE_DEFAULT;
 	if(!windowed && hasRefreshRate(d3d9Globals.currentMode, d3d9Globals.refreshRate))
 		d3d9Globals.present.FullScreen_RefreshRateInHz = d3d9Globals.refreshRate;

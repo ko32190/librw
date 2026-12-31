@@ -343,6 +343,19 @@ void endSceneBuffer(Camera *cam);
 void freeSceneBuffer(void);
 #endif
 
+#ifdef RW_D3D11
+// With HDR everything is drawn with floating point numbers, and adding light can make the picture brighter than 1.0.
+// Has to be set before the display is, or needs resetDisplay
+void setHDR(bool32 enable);
+// Whether HDR is on and also shown by the monitor
+bool32 isHDRActive(void);
+// Whether HDR is turned on in Windows for the monitor the window is on.
+// peak is the highest brightness it can show in nits, or 0 if that's not known
+bool32 isHDRAvailable(float *peak);
+// Brightness of 1.0 in nits
+void setHDRWhite(float nits);
+#endif
+
 void *createVertexShader(void *csosrc);
 void *createPixelShader(void *csosrc);
 void destroyVertexShader(void *shader);

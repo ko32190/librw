@@ -62,6 +62,7 @@ struct ID3D11DepthStencilState;
 struct ID3D11RasterizerState;
 struct ID3D11SamplerState;
 struct IDXGIFactory2;
+struct IDXGIFactory1;
 struct IDXGISwapChain1;
 
 struct IDirect3DDevice9;
@@ -154,6 +155,8 @@ struct IDirect3DSurface9 : public D3D11Object
 	UINT level;
 	D3DSURFACE_DESC desc;
 	ID3D11Texture2D *resource;	// only render targets and depth buffers
+	UINT format;		// of the resource, DXGI_FORMAT
+	ID3D11ShaderResourceView *srv;	// only without a texture and with HDR
 	ID3D11RenderTargetView *rtv;
 	ID3D11DepthStencilView *dsv;
 	BYTE *data;	// not for render targets and depth buffers
@@ -250,6 +253,15 @@ struct IDirect3DDevice9 : public D3D11Object
 	IDXGISwapChain1 *swapChain;
 	UINT swapEffect;
 	bool allowTearing;
+	bool swapHDR;		// swap chain has the format of HDR10
+
+	bool hdr;		// frame buffer and camera textures can be above 1.0
+	float hdrWhite;		// brightness of 1.0 in nits
+	// Monitor the window is on, see updateMonitorInfo
+	IDXGIFactory1 *infoFactory;
+	HMONITOR infoMonitor;
+	bool monitorHDR;
+	float monitorPeak;	// in nits, or 0
 	bool lost;		// another program was activated in full screen mode
 	bool wasActive;
 	bool modeChanged;
@@ -312,6 +324,7 @@ struct IDirect3DDevice9 : public D3D11Object
 	ID3D11ShaderResourceView *blackTexture;
 	ID3D11VertexShader *fillVS;
 	ID3D11PixelShader *fillPS;
+	ID3D11PixelShader *presentPS;
 	ID3D11Buffer *fillVSConstants, *fillPSConstants;
 
 	virtual ~IDirect3DDevice9(void);
@@ -375,11 +388,15 @@ struct IDirect3DDevice9 : public D3D11Object
 	// Moves the window and changes the mode of the monitor. Reset does this too,
 	// but then the application hears about it in the middle of that
 	void setDisplayMode(const D3DPRESENT_PARAMETERS *pp);
+	void updateMonitorInfo(void);
 
 	bool init(void);
 	bool createFrameBuffer(void);
 	bool createSwapChain(void);
 	void destroySwapChain(void);
+	UINT getTargetFormat(void);
+	bool drawToSwapChain(ID3D11Texture2D *buffer);
+	bool getResolved(IDirect3DSurface9 *src);
 	void restoreDisplayMode(void);
 	void resetState(void);
 	void unbindAll(void);
@@ -395,6 +412,9 @@ struct IDirect3DDevice9 : public D3D11Object
 	ID3D11RasterizerState *getRasterizerState(DWORD cull, DWORD fill);
 	ID3D11SamplerState *getSampler(int stage);
 };
+
+// For the Flags of D3DPRESENT_PARAMETERS
+#define D3DPRESENTFLAG_HDR 0x40000000
 
 typedef IDirect3D9 *LPDIRECT3D9;
 typedef IDirect3DDevice9 *LPDIRECT3DDEVICE9;
