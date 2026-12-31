@@ -1606,16 +1606,10 @@ closeD3D(void)
 	return 1;
 }
 
-static int
-startD3D(void)
+// For the current video mode, window, refresh rate and multisampling level
+static void
+setPresentParameters(void)
 {
-	HRESULT hr;
-	int vp;
-	if(d3d9Globals.caps.DevCaps & D3DDEVCAPS_HWTRANSFORMANDLIGHT)
-		vp = D3DCREATE_HARDWARE_VERTEXPROCESSING;
-	else
-		vp = D3DCREATE_SOFTWARE_VERTEXPROCESSING;
-
 	uint32 width, height, depth;
 	D3DFORMAT format, zformat;
 	d3d9Globals.startMode = d3d9Globals.modes[d3d9Globals.currentMode];
@@ -1668,6 +1662,19 @@ startD3D(void)
 		d3d9Globals.present.FullScreen_RefreshRateInHz = d3d9Globals.refreshRate;
 //	d3d9Globals.present.PresentationInterval       = D3DPRESENT_INTERVAL_ONE;
 	d3d9Globals.present.PresentationInterval       = D3DPRESENT_INTERVAL_IMMEDIATE;
+}
+
+static int
+startD3D(void)
+{
+	HRESULT hr;
+	int vp;
+	if(d3d9Globals.caps.DevCaps & D3DDEVCAPS_HWTRANSFORMANDLIGHT)
+		vp = D3DCREATE_HARDWARE_VERTEXPROCESSING;
+	else
+		vp = D3DCREATE_SOFTWARE_VERTEXPROCESSING;
+
+	setPresentParameters();
 
 	rw::d3d::isP8supported = 0;
 
@@ -1682,7 +1689,38 @@ startD3D(void)
 		return 0;
 	}
 	d3d::d3ddevice = dev;
+	d3d9Globals.deviceAdapter = d3d9Globals.adapter;
 	return 1;
+}
+
+static int
+resetDisplay(void)
+{
+	HRESULT hr;
+	D3DPRESENT_PARAMETERS oldPresent = d3d9Globals.present;
+	DisplayMode oldStartMode = d3d9Globals.startMode;
+
+	// A device can only be exclusive on the adapter it was made for
+	if(d3d9Globals.modes[d3d9Globals.currentMode].flags & VIDEOMODEEXCLUSIVE &&
+	   d3d9Globals.adapter != d3d9Globals.deviceAdapter)
+		return 0;
+
+	setPresentParameters();
+	// showRaster would have to reset again to get this one back
+	d3d9Globals.present.PresentationInterval = oldPresent.PresentationInterval;
+	if(d3d9Globals.present.Windowed && oldPresent.PresentationInterval == D3DPRESENT_INTERVAL_TWO)
+		d3d9Globals.present.PresentationInterval = D3DPRESENT_INTERVAL_ONE;
+
+	releaseVideoMemory();
+	hr = d3ddevice->Reset(&d3d9Globals.present);
+	if(FAILED(hr)){
+		RWERROR((ERR_GENERAL, "Reset() failed"));
+		d3d9Globals.present = oldPresent;
+		d3d9Globals.startMode = oldStartMode;
+		d3ddevice->Reset(&d3d9Globals.present);
+	}
+	restoreVideoMemory();
+	return SUCCEEDED(hr);
 }
 
 static int
@@ -1984,6 +2022,10 @@ deviceSystem(DeviceReq req, void *arg, int32 n)
 		return startD3D() && initD3D();
 	case DEVICETERM:
 		return termD3D();
+	case DEVICERESETDISPLAY:
+		return resetDisplay();
+	case DEVICEGETEXCLUSIVESUBSYSTEM:
+		return d3d9Globals.deviceAdapter;
 
 	case DEVICEFINALIZE:
 		return finalizeD3D();

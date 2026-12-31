@@ -30,6 +30,7 @@ struct D3d9Globals
 	IDirect3D9 *d3d9;
 	int numAdapters;
 	int adapter;
+	int deviceAdapter;	// the one the device was made for
 	D3DCAPS9 caps;
 	DisplayMode *modes;
 	int numModes;

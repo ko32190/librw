@@ -1802,6 +1802,8 @@ static struct {
 	{ 0, 0, 0 },
 };
 
+static SDL_Window *sharedWindow;	// new context shares its objects with the one of this
+
 static int
 startSDL3(void)
 {
@@ -1811,7 +1813,13 @@ startSDL3(void)
 
 	mode = &glGlobals.modes[glGlobals.currentMode];
 
-	SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, glGlobals.numSamples);
+	SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, sharedWindow != nil);
+
+	// SDL 3.4 asks for sRGB by default. We don't use it, and some drivers only have it with multisampling.
+	SDL_GL_SetAttribute(SDL_GL_FRAMEBUFFER_SRGB_CAPABLE, 0);
+	// 1 sample would be rounded up to 2 or 4
+	SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, glGlobals.numSamples > 1);
+	SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, glGlobals.numSamples > 1 ? glGlobals.numSamples : 0);
 
 	win = nil;
 	ctx = nil;
@@ -1830,6 +1838,15 @@ startSDL3(void)
 		// some drivers only refuse a profile here
 		ctx = SDL_GL_CreateContext(win);
 		if(ctx){
+			// objects can't be shared with another version
+			if(sharedWindow && (gl3Caps.gles != (profiles[i].gl == SDL_GL_CONTEXT_PROFILE_ES) ||
+			   gl3Caps.glversion != profiles[i].major*10 + profiles[i].minor)){
+				SDL_GL_DestroyContext(ctx);
+				ctx = nil;
+				SDL_DestroyWindow(win);
+				win = nil;
+				continue;
+			}
 			gl3Caps.gles = profiles[i].gl == SDL_GL_CONTEXT_PROFILE_ES;
 			gl3Caps.glversion = profiles[i].major*10 + profiles[i].minor;
 			break;
@@ -1875,6 +1892,37 @@ stopSDL3(void)
 {
 	SDL_GL_DestroyContext(glGlobals.glcontext);
 	SDL_DestroyWindow(glGlobals.window);
+	return 1;
+}
+
+static int
+resetSDL3(void)
+{
+	SDL_Window *oldWin = glGlobals.window;
+	SDL_GLContext oldCtx = glGlobals.glcontext;
+	SDL_WindowFlags oldFlags = SDL_GetWindowFlags(oldWin);
+
+	// Gives the monitor its own mode back
+	SDL_SetWindowFullscreen(oldWin, false);
+	// Don't hide it here. X11 window managers then destroy its frame,
+	// and SDL can crash when it still has events that ask for it.
+	SDL_SyncWindow(oldWin);
+
+	sharedWindow = oldWin;
+	int started = startSDL3();
+	sharedWindow = nil;
+
+	if(!started){
+		SDL_GL_MakeCurrent(oldWin, oldCtx);
+		if(oldFlags & SDL_WINDOW_FULLSCREEN)
+			SDL_SetWindowFullscreen(oldWin, true);
+		SDL_SyncWindow(oldWin);
+		return 0;
+	}
+
+	SDL_GL_DestroyContext(oldCtx);
+	SDL_DestroyWindow(oldWin);
+	SDL_GL_MakeCurrent(glGlobals.window, glGlobals.glcontext);
 	return 1;
 }
 #else
@@ -2007,6 +2055,8 @@ static struct {
 	{ 0, 0, 0 },
 };
 
+static GLFWwindow *sharedWindow;	// new context shares its objects with the one of this
+
 static int
 startGLFW(void)
 {
@@ -2029,8 +2079,7 @@ startGLFW(void)
 	
 	// GLX will round up to 2x or 4x if you ask for multisampling on with 1 sample
 	// So only apply the SAMPLES hint if we actually want multisampling
-	if (glGlobals.numSamples > 1)
-		glfwWindowHint(GLFW_SAMPLES, glGlobals.numSamples);
+	glfwWindowHint(GLFW_SAMPLES, glGlobals.numSamples > 1 ? glGlobals.numSamples : 0);
 
 	int i;
 	for(i = 0; profiles[i].gl; i++){
@@ -2039,10 +2088,17 @@ startGLFW(void)
 		glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, profiles[i].minor);
 
 		if(mode->flags & VIDEOMODEEXCLUSIVE)
-			win = glfwCreateWindow(mode->mode.width, mode->mode.height, glGlobals.winTitle, moveFirst ? nil : glGlobals.monitor, nil);
+			win = glfwCreateWindow(mode->mode.width, mode->mode.height, glGlobals.winTitle, moveFirst ? nil : glGlobals.monitor, sharedWindow);
 		else
-			win = glfwCreateWindow(glGlobals.winWidth, glGlobals.winHeight, glGlobals.winTitle, nil, nil);
+			win = glfwCreateWindow(glGlobals.winWidth, glGlobals.winHeight, glGlobals.winTitle, nil, sharedWindow);
 		if(win){
+			// objects can't be shared with another version
+			if(sharedWindow && (gl3Caps.gles != (profiles[i].gl == GLFW_OPENGL_ES_API) ||
+			   gl3Caps.glversion != profiles[i].major*10 + profiles[i].minor)){
+				glfwDestroyWindow(win);
+				win = nil;
+				continue;
+			}
 			gl3Caps.gles = profiles[i].gl == GLFW_OPENGL_ES_API;
 			gl3Caps.glversion = profiles[i].major*10 + profiles[i].minor;
 			break;
@@ -2084,6 +2140,37 @@ static int
 stopGLFW(void)
 {
 	glfwDestroyWindow(glGlobals.window);
+	return 1;
+}
+
+static int
+resetGLFW(void)
+{
+	GLFWwindow *oldWin = glGlobals.window;
+	GLFWmonitor *oldMonitor = glfwGetWindowMonitor(oldWin);
+	int x, y, width, height;
+	glfwGetWindowPos(oldWin, &x, &y);
+	glfwGetWindowSize(oldWin, &width, &height);
+
+	// Gives the monitor its own mode back
+	if(oldMonitor)
+		glfwSetWindowMonitor(oldWin, nil, x, y, width, height, GLFW_DONT_CARE);
+	glfwHideWindow(oldWin);
+
+	sharedWindow = oldWin;
+	int started = startGLFW();
+	sharedWindow = nil;
+
+	if(!started){
+		glfwMakeContextCurrent(oldWin);
+		glfwShowWindow(oldWin);
+		if(oldMonitor)
+			glfwSetWindowMonitor(oldWin, oldMonitor, 0, 0, width, height, GLFW_DONT_CARE);
+		return 0;
+	}
+
+	glfwDestroyWindow(oldWin);
+	glfwMakeContextCurrent(glGlobals.window);
 	return 1;
 }
 #endif
@@ -2215,6 +2302,42 @@ initOpenGL(void)
 	return 1;
 }
 
+#ifndef LIBRW_SDL2
+// The new context shares textures, buffers and shaders with the old one, but knows nothing about our state
+static int
+resetOpenGL(void)
+{
+	int32 i;
+
+	if(gl3Caps.glversion >= 30){
+		glGenVertexArrays(1, &vao);
+		glBindVertexArray(vao);
+	}
+#ifdef RW_GL_USE_UBOS
+	glBindBufferBase(GL_UNIFORM_BUFFER, gl3::findBlock("State"), ubo_state);
+	glBindBufferBase(GL_UNIFORM_BUFFER, gl3::findBlock("Scene"), ubo_scene);
+	glBindBufferBase(GL_UNIFORM_BUFFER, gl3::findBlock("Object"), ubo_object);
+#endif
+
+	currentFramebuffer = 0;
+	recreateFbos();
+
+	for(i = 0; i < MAXNUMSTAGES; i++){
+		glActiveTexture(GL_TEXTURE0+i);
+		glBindTexture(GL_TEXTURE_2D, boundTexture[i]);
+	}
+	glActiveTexture(GL_TEXTURE0+activeTexture);
+
+	if(currentShader)
+		glUseProgram(currentShader->program);
+
+	memset(&oldGlState, 0xFE, sizeof(oldGlState));
+	flushGlRenderState();
+
+	return 1;
+}
+#endif
+
 static int
 termOpenGL(void)
 {
@@ -2344,6 +2467,10 @@ deviceSystemSDL3(DeviceReq req, void *arg, int32 n)
 		return startSDL3() && initOpenGL();
 	case DEVICETERM:
 		return termOpenGL() && stopSDL3();
+	case DEVICERESETDISPLAY:
+		return resetSDL3() && resetOpenGL();
+	case DEVICEGETEXCLUSIVESUBSYSTEM:
+		return -1;
 
 	case DEVICEFINALIZE:
 		return finalizeOpenGL();
@@ -2459,6 +2586,10 @@ deviceSystemGLFW(DeviceReq req, void *arg, int32 n)
 		return startGLFW() && initOpenGL();
 	case DEVICETERM:
 		return termOpenGL() && stopGLFW();
+	case DEVICERESETDISPLAY:
+		return resetGLFW() && resetOpenGL();
+	case DEVICEGETEXCLUSIVESUBSYSTEM:
+		return -1;
 
 	case DEVICEFINALIZE:
 		return finalizeOpenGL();

@@ -481,6 +481,20 @@ Engine::getMaxVSynchInterval(void)
 	return engine->device.system(DEVICEGETMAXVSYNCHINTERVAL, nil, 0);
 }
 
+bool32
+Engine::resetDisplay(void)
+{
+	if(engine == nil || Engine::state != Started)
+		return 0;
+	return engine->device.system(DEVICERESETDISPLAY, nil, 0);
+}
+
+int32
+Engine::getExclusiveSubSystem(void)
+{
+	return engine->device.system(DEVICEGETEXCLUSIVESUBSYSTEM, nil, 0);
+}
+
 
 namespace null {
 

@@ -76,6 +76,9 @@ extern GlGlobals glGlobals;
 #endif
 
 Raster *rasterCreate(Raster *raster);
+#ifdef RW_OPENGL
+void recreateFbos(void);
+#endif
 uint8 *rasterLock(Raster*, int32 level, int32 lockMode);
 void rasterUnlock(Raster*, int32);
 int32 rasterNumLevels(Raster*);

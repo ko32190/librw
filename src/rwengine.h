@@ -40,6 +40,8 @@ enum DeviceReq
 	DEVICESETREFRESHRATE,
 	DEVICEGETCURRENTREFRESHRATE,
 	DEVICEGETMAXVSYNCHINTERVAL,
+	DEVICERESETDISPLAY,
+	DEVICEGETEXCLUSIVESUBSYSTEM,
 
 };
 
@@ -227,6 +229,11 @@ struct Engine
 	static int32 getCurrentRefreshRate(void);
 	// 2 if FLIPHALFVSYNCH works. Only known after the engine was started
 	static int32 getMaxVSynchInterval(void);
+	// Uses the current subsystem, video mode, refresh rate and multisampling level while the engine is running.
+	// Everything that's loaded is kept, but contents of camera textures are lost. Nothing changes if it fails.
+	static bool32 resetDisplay(void);
+	// The only subsystem that resetDisplay can use for exclusive video modes, -1 if all of them work
+	static int32 getExclusiveSubSystem(void);
 
 	static PluginList s_plglist;
 	static int32 registerPlugin(int32 size, uint32 id,

@@ -136,6 +136,59 @@ rasterCreateTexture(Raster *raster)
 	return raster;
 }
 
+// FBOs aren't shared between contexts, so we have to find them all when there's a new one
+struct FboRaster
+{
+	Raster *raster;
+	FboRaster *next;
+};
+static FboRaster *fboRasters;
+
+static void
+addFboRaster(Raster *raster)
+{
+	FboRaster *fr = rwNewT(FboRaster, 1, ID_DRIVER | MEMDUR_EVENT);
+	fr->raster = raster;
+	fr->next = fboRasters;
+	fboRasters = fr;
+}
+
+static void
+removeFboRaster(Raster *raster)
+{
+	FboRaster **p, *fr;
+	for(p = &fboRasters; *p; p = &(*p)->next)
+		if((*p)->raster == raster){
+			fr = *p;
+			*p = fr->next;
+			rwFree(fr);
+			return;
+		}
+}
+
+static void
+createFbo(Gl3Raster *natras)
+{
+	glGenFramebuffers(1, &natras->fbo);
+	bindFramebuffer(natras->fbo);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, natras->texid, 0);
+	bindFramebuffer(0);
+	natras->fboMate = nil;
+}
+
+void
+recreateFbos(void)
+{
+	FboRaster *fr;
+	for(fr = fboRasters; fr; fr = fr->next){
+		Gl3Raster *natras = GETGL3RASTEREXT(fr->raster);
+		// z-buffer is attached again once it's used
+		if(natras->fboMate)
+			GETGL3RASTEREXT(natras->fboMate)->fboMate = nil;
+		createFbo(natras);
+	}
+}
+
 static Raster*
 rasterCreateCameraTexture(Raster *raster)
 {
@@ -197,11 +250,8 @@ rasterCreateCameraTexture(Raster *raster)
 	bindTexture(prev);
 
 
-	glGenFramebuffers(1, &natras->fbo);
-	bindFramebuffer(natras->fbo);
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, natras->texid, 0);
-	bindFramebuffer(0);
-	natras->fboMate = nil;
+	createFbo(natras);
+	addFboRaster(raster);
 
 	return raster;
 }
@@ -840,6 +890,7 @@ destroyNativeRaster(void *object, int32 offset, int32)
 			zras->fboMate = nil;
 			natras->fboMate = nil;
 		}
+		removeFboRaster(raster);
 		glDeleteFramebuffers(1, &natras->fbo);
 		glDeleteTextures(1, &natras->texid);
 		break;
