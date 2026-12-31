@@ -14,16 +14,16 @@
 template<typename T> struct GpuArray
 {
 	T *data;
-	UINT num, max;
+	UINT num, size;
 
-	GpuArray(void) : data(NULL), num(0), max(0) {}
+	GpuArray(void) : data(NULL), num(0), size(0) {}
 	~GpuArray(void) { free(data); }
 	T &operator[](UINT i) { return data[i]; }
 	void insert(UINT i, const T &t) {
 		T copy = t;
-		if(num >= max){
-			max = max ? max*2 : 16;
-			T *d = (T*)realloc((void*)data, max*sizeof(T));
+		if(num >= size){
+			size = size ? size*2 : 16;
+			T *d = (T*)realloc((void*)data, size*sizeof(T));
 			if(d == NULL)
 				abort();
 			data = d;
