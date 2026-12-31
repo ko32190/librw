@@ -412,29 +412,43 @@ IDirect3DSurface9::UnlockRect(void)
 	return D3D_OK;
 }
 
+static void
+initSurface(IDirect3DSurface9 *s, IDirect3DDevice9 *device, UINT level)
+{
+	s->device = device;
+	s->texture = NULL;
+	s->level = level;
+	memset(&s->desc, 0, sizeof(s->desc));
+	s->desc.Type = D3DRTYPE_SURFACE;
+	s->resource = NULL;
+	s->format = DXGI_FORMAT_UNKNOWN;
+	s->srv = NULL;
+	s->rtv = NULL;
+	s->dsv = NULL;
+	s->data = NULL;
+	s->pitch = 0;
+	s->rows = 0;
+	s->dirty = false;
+	s->lockedReadOnly = false;
+}
+
+// The levels of a texture, which deletes all of them
 static IDirect3DSurface9*
 newSurfaces(IDirect3DDevice9 *device, UINT num)
 {
 	IDirect3DSurface9 *surfs = new IDirect3DSurface9[num];
-	for(UINT i = 0; i < num; i++){
-		IDirect3DSurface9 *s = &surfs[i];
-		s->device = device;
-		s->texture = NULL;
-		s->level = i;
-		memset(&s->desc, 0, sizeof(s->desc));
-		s->desc.Type = D3DRTYPE_SURFACE;
-		s->resource = NULL;
-		s->format = DXGI_FORMAT_UNKNOWN;
-		s->srv = NULL;
-		s->rtv = NULL;
-		s->dsv = NULL;
-		s->data = NULL;
-		s->pitch = 0;
-		s->rows = 0;
-		s->dirty = false;
-		s->lockedReadOnly = false;
-	}
+	for(UINT i = 0; i < num; i++)
+		initSurface(&surfs[i], device, i);
 	return surfs;
+}
+
+// This one deletes itself, so it can't be an array of one
+static IDirect3DSurface9*
+newSurface(IDirect3DDevice9 *device)
+{
+	IDirect3DSurface9 *s = new IDirect3DSurface9;
+	initSurface(s, device, 0);
+	return s;
 }
 
 static bool
@@ -1967,7 +1981,7 @@ createSurface(IDirect3DDevice9 *device, UINT width, UINT height, D3DFORMAT forma
 	if(!depth && getPixelSize(format) != 4)
 		return D3DERR_INVALIDCALL;
 
-	IDirect3DSurface9 *s = newSurfaces(device, 1);
+	IDirect3DSurface9 *s = newSurface(device);
 	s->desc.Format = format;
 	s->desc.Usage = depth ? D3DUSAGE_DEPTHSTENCIL : D3DUSAGE_RENDERTARGET;
 	s->desc.Pool = D3DPOOL_DEFAULT;
@@ -2030,7 +2044,7 @@ IDirect3DDevice9::CreateOffscreenPlainSurface(UINT width, UINT height, D3DFORMAT
 	*surf = NULL;
 	if(pool != D3DPOOL_SYSTEMMEM || getPixelSize(format) == 0)
 		return D3DERR_INVALIDCALL;
-	IDirect3DSurface9 *s = newSurfaces(this, 1);
+	IDirect3DSurface9 *s = newSurface(this);
 	s->desc.Format = format;
 	s->desc.Pool = pool;
 	s->desc.Width = width;
