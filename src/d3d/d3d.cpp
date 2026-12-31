@@ -491,6 +491,7 @@ rasterCreateZbuffer(Raster *raster)
 	D3dRaster *natras = GETD3DRASTEREXT(raster);
 
 	natras->autogenMipmap = 0;
+	natras->texture = nil;
 
 	// TODO: allow other formats
 	natras->format = d3d9Globals.present.AutoDepthStencilFormat;
@@ -503,10 +504,10 @@ rasterCreateZbuffer(Raster *raster)
 		natras->texture = d3d9Globals.defaultDepthSurf;
 	else{
 		IDirect3DSurface9 *surf = nil;
+		// Never multisampled because camera textures aren't either, see setRenderSurfaces
 		d3ddevice->CreateDepthStencilSurface(raster->width, raster->height, (D3DFORMAT)natras->format,
-			d3d9Globals.present.MultiSampleType, d3d9Globals.present.MultiSampleQuality,
+			D3DMULTISAMPLE_NONE, 0,
 			FALSE, &surf, nil);
-		assert(natras->texture == nil);
 		natras->texture = surf;
 		if(natras->texture == nil){
 			RWERROR((ERR_NOTEXTURE));
@@ -603,9 +604,24 @@ rasterLock(Raster *raster, int32 level, int32 lockMode)
 		D3DSURFACE_DESC desc;
 		rt->GetDesc(&desc);
 		HRESULT res = d3ddevice->CreateOffscreenPlainSurface(desc.Width, desc.Height, desc.Format, D3DPOOL_SYSTEMMEM, &surf, nil);
-		if(res != D3D_OK)
+		if(res != D3D_OK){
+			if(raster->type == Raster::CAMERATEXTURE)
+				rt->Release();
 			return nil;
-		d3ddevice->GetRenderTargetData(rt, surf);
+		}
+		if(desc.MultiSampleType != D3DMULTISAMPLE_NONE){
+			// has to be resolved first
+			IDirect3DSurface9 *resolved = nil;
+			d3ddevice->CreateRenderTarget(desc.Width, desc.Height, desc.Format, D3DMULTISAMPLE_NONE, 0, FALSE, &resolved, nil);
+			if(resolved){
+				d3ddevice->StretchRect(rt, nil, resolved, nil, D3DTEXF_NONE);
+				d3ddevice->GetRenderTargetData(resolved, surf);
+				resolved->Release();
+			}
+		}else
+			d3ddevice->GetRenderTargetData(rt, surf);
+		if(raster->type == Raster::CAMERATEXTURE)
+			rt->Release();	// refcount increased by Get
 		natras->lockedSurf = surf;
 		res = surf->LockRect(&lr, 0, flags);
 		assert(res == D3D_OK);
@@ -1048,7 +1064,7 @@ destroyNativeRaster(void *object, int32 offset, int32)
 #ifdef RW_D3D9
 		if(raster->flags & Raster::DONTALLOCATE)
 			break;
-		if(natras->texture != d3d9Globals.defaultDepthSurf)
+		if(natras->texture && natras->texture != d3d9Globals.defaultDepthSurf)
 			((IDirect3DSurface9*)natras->texture)->Release();
 		natras->texture = nil;
 #endif

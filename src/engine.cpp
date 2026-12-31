@@ -432,9 +432,11 @@ Engine::getVideoModeInfo(VideoMode *info, int32 mode)
 
 
 uint32
-Engine::getMaxMultiSamplingLevels(void)
+Engine::getMaxMultiSamplingLevels(uint32 limit)
 {
-	return engine->device.system(DEVICEGETMAXMULTISAMPLINGLEVELS, nil, 0);
+	// only D3D knows about single levels
+	uint32 levels = engine->device.system(DEVICEGETMAXMULTISAMPLINGLEVELS, nil, limit);
+	return limit != 0 && levels > limit ? limit : levels;
 }
 
 uint32

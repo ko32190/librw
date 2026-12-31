@@ -213,7 +213,8 @@ struct Engine
 	static bool32 setVideoMode(int32 mode);
 	static VideoMode *getVideoModeInfo(VideoMode *info, int32 mode);
 
-	static uint32 getMaxMultiSamplingLevels(void);
+	// With a limit it's the highest level that works and isn't above that
+	static uint32 getMaxMultiSamplingLevels(uint32 limit = 0);
 	static uint32 getMultiSamplingLevels(void);
 	static bool32 setMultiSamplingLevels(uint32 levels);
 

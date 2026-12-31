@@ -967,7 +967,15 @@ setRenderSurfaces(Camera *cam)
 
 		D3dRaster *natras = GETD3DRASTEREXT(zbuf);
 		assert(zbuf->type == Raster::ZBUFFER);
-		setDepthSurface(natras->texture);
+		void *surf = natras->texture;
+		if(d3d9Globals.present.MultiSampleType != D3DMULTISAMPLE_NONE){
+			// Only the default surfaces are multisampled and D3D can't mix them with others
+			if(deviceCache.renderTargets[0] == d3d9Globals.defaultRenderTarget)
+				surf = d3d9Globals.defaultDepthSurf;
+			else if(surf == d3d9Globals.defaultDepthSurf)
+				surf = nil;
+		}
+		setDepthSurface(surf);
 	}else
 		setDepthSurface(nil);
 
@@ -1027,7 +1035,7 @@ releaseVidmemRasters(void)
 
 		case Raster::ZBUFFER:
 			// we'll leave the default surface dangling so we can tell the difference
-			if(natras->texture != d3d9Globals.defaultDepthSurf){
+			if(natras->texture && natras->texture != d3d9Globals.defaultDepthSurf){
 				((IDirect3DSurface9*)natras->texture)->Release();
 				natras->texture = nil;
 			}
@@ -1071,7 +1079,7 @@ recreateVidmemRasters(void)
 			}else{
 				IDirect3DSurface9 *surf = nil;
 				d3ddevice->CreateDepthStencilSurface(raster->width, raster->height, (D3DFORMAT)natras->format,
-					d3d9Globals.present.MultiSampleType, d3d9Globals.present.MultiSampleQuality,
+					D3DMULTISAMPLE_NONE, 0,
 					FALSE, &surf, nil);
 				natras->texture = surf;
 			}
@@ -1182,12 +1190,14 @@ releaseVideoMemory(void)
 	int32 i;
 	for(i = 0; i < MAXNUMSTAGES; i++)
 		d3ddevice->SetTexture(i, nil);
-	d3ddevice->SetVertexDeclaration(nil);
-	d3ddevice->SetVertexShader(nil);
-	d3ddevice->SetPixelShader(nil);
-	d3ddevice->SetIndices(nil);
+	// The device can have the last reference to these, so they may be gone now
+	// and restoreD3d9Device must not set them again. Everything that draws sets its own.
+	setVertexDeclaration(nil);
+	setVertexShader(nil);
+	setPixelShader(nil);
+	setIndices(nil);
 	for(i = 0; i < MAXNUMSTREAMS; i++)
-		d3ddevice->SetStreamSource(0, nil, 0, 0);
+		setStreamSource(i, nil, 0, 0);
 
 	setRenderTarget(0, d3d9Globals.defaultRenderTarget);
 	for(i = 1; i < MAXNUMRENDERTARGETS; i++)
@@ -1216,6 +1226,9 @@ restoreVideoMemory(void)
 	recreateVidmemRasters();
 
 	restoreD3d9Device();
+
+	// This one is only set once
+	setStreamSource(2, constantVertexStream, 0, 0);
 }
 
 static void
@@ -1606,6 +1619,21 @@ closeD3D(void)
 	return 1;
 }
 
+// Highest level that works for colour and depth and isn't above limit
+static uint32
+findMultiSampleLevel(uint32 limit, D3DFORMAT format, D3DFORMAT zformat, BOOL windowed)
+{
+	uint32 level;
+	for(level = D3DMULTISAMPLE_16_SAMPLES; level > 1; level >>= 1)
+		if(level <= limit &&
+		   SUCCEEDED(d3d9Globals.d3d9->CheckDeviceMultiSampleType(d3d9Globals.adapter, D3DDEVTYPE_HAL,
+				format, windowed, (D3DMULTISAMPLE_TYPE)level, nil)) &&
+		   SUCCEEDED(d3d9Globals.d3d9->CheckDeviceMultiSampleType(d3d9Globals.adapter, D3DDEVTYPE_HAL,
+				zformat, windowed, (D3DMULTISAMPLE_TYPE)level, nil)))
+			return level;
+	return 1;
+}
+
 // For the current video mode, window, refresh rate and multisampling level
 static void
 setPresentParameters(void)
@@ -1648,8 +1676,9 @@ setPresentParameters(void)
 	d3d9Globals.present.BackBufferHeight           = height;
 	d3d9Globals.present.BackBufferFormat           = format;
 	d3d9Globals.present.BackBufferCount            = 1;
-	d3d9Globals.present.MultiSampleType            = d3d9Globals.msLevel == 1 ?
-		D3DMULTISAMPLE_NONE : (D3DMULTISAMPLE_TYPE)d3d9Globals.msLevel;
+	uint32 msLevel = findMultiSampleLevel(d3d9Globals.msLevel, format, zformat, windowed);
+	d3d9Globals.present.MultiSampleType            = msLevel == 1 ?
+		D3DMULTISAMPLE_NONE : (D3DMULTISAMPLE_TYPE)msLevel;
 	d3d9Globals.present.MultiSampleQuality         = 0;
 	d3d9Globals.present.SwapEffect                 = D3DSWAPEFFECT_DISCARD;
 	d3d9Globals.present.hDeviceWindow              = d3d9Globals.window;
@@ -1684,6 +1713,12 @@ startD3D(void)
 	IDirect3DDevice9 *dev;
 	hr = d3d9Globals.d3d9->CreateDevice(d3d9Globals.adapter, D3DDEVTYPE_HAL,
 			d3d9Globals.window, vp, &d3d9Globals.present, &dev);
+	if(FAILED(hr) && d3d9Globals.present.MultiSampleType != D3DMULTISAMPLE_NONE){
+		// Can still fail, for example when there isn't enough memory
+		d3d9Globals.present.MultiSampleType = D3DMULTISAMPLE_NONE;
+		hr = d3d9Globals.d3d9->CreateDevice(d3d9Globals.adapter, D3DDEVTYPE_HAL,
+				d3d9Globals.window, vp, &d3d9Globals.present, &dev);
+	}
 	if(FAILED(hr)){
 		RWERROR((ERR_GENERAL, "CreateDevice() failed"));
 		return 0;
@@ -2075,19 +2110,15 @@ deviceSystem(DeviceReq req, void *arg, int32 n)
 		rwmode->flags = d3d9Globals.modes[n].flags;
 		return 1;
 	case DEVICEGETMAXMULTISAMPLINGLEVELS:
-		{
-			assert(d3d9Globals.d3d9 != nil);
-			uint32 level;
-			DWORD quality;
-			for (level = D3DMULTISAMPLE_16_SAMPLES; level > D3DMULTISAMPLE_NONMASKABLE; level--) {
-				if (SUCCEEDED(d3d9Globals.d3d9->CheckDeviceMultiSampleType(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, d3d9Globals.startMode.mode.Format,
-				                                                           !(d3d9Globals.startMode.flags & VIDEOMODEEXCLUSIVE), (D3DMULTISAMPLE_TYPE)level,
-				                                                           &quality)))
-					return level;
-			}
-		}
-		return 1;
+		assert(d3d9Globals.d3d9 != nil);
+		if(d3ddevice == nil)
+			return 1;
+		return findMultiSampleLevel(n > 0 ? n : D3DMULTISAMPLE_16_SAMPLES, d3d9Globals.present.BackBufferFormat,
+			d3d9Globals.present.AutoDepthStencilFormat, d3d9Globals.present.Windowed);
 	case DEVICEGETMULTISAMPLINGLEVELS:
+		// the one in use can be lower than what was asked for
+		if(d3ddevice)
+			return d3d9Globals.present.MultiSampleType == D3DMULTISAMPLE_NONE ? 1 : d3d9Globals.present.MultiSampleType;
 		if(d3d9Globals.msLevel == 0)
 			return 1;
 		return d3d9Globals.msLevel;
