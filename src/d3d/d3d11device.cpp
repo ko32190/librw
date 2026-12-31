@@ -333,6 +333,12 @@ IDirect3DVertexBuffer9::prepare(void)
 // Surfaces and textures
 //
 
+void
+IDirect3DDevice9::checkRemoved(void)
+{
+	checkDevice(device, device->GetDeviceRemovedReason());
+}
+
 UINT
 IDirect3DDevice9::getTargetFormat(D3DFORMAT format)
 {

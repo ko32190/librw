@@ -65,8 +65,11 @@ endD3D12Commands(void)
 void
 waitForD3D12(void)
 {
-	if(d3ddevice)
+	if(d3ddevice){
 		d3ddevice->device->waitIdle();
+		// Other libraries can crash if they go on then
+		d3ddevice->checkRemoved();
+	}
 }
 
 bool32

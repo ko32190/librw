@@ -432,6 +432,7 @@ struct IDirect3DDevice9 : public D3D11Object
 	bool createSwapChain(void);
 	void destroySwapChain(void);
 	UINT getTargetFormat(D3DFORMAT format);
+	void checkRemoved(void);	// doesn't return if the graphics card has stopped working
 	bool drawToSwapChain(GpuTexture *buffer);
 	bool getResolved(IDirect3DSurface9 *src);
 	void restoreDisplayMode(void);
