@@ -213,6 +213,16 @@ bool32 getAlphaTest(void);
 void bindFramebuffer(uint32 fbo);
 uint32 bindTexture(uint32 texid);
 
+// The scene buffer replaces the frame buffer between begin and end, and can have another size.
+// Cameras and im2d don't notice: they still use the size of the frame buffer.
+// It has the same multisampling as the frame buffer.
+// begin returns 0 if it can't be made, the frame buffer is used as usual then
+bool32 beginSceneBuffer(Camera *cam, int32 width, int32 height);
+// dst has to be a camera texture of the same size, with format 8888
+bool32 copySceneBuffer(Raster *dst);
+void endSceneBuffer(Camera *cam);
+void freeSceneBuffer(void);
+
 void flushCache(void);
 
 #endif

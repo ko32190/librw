@@ -936,6 +936,79 @@ destroyPixelShader(void *shader)
 }
 
 
+// Scene buffer. Everything that's drawn to the frame buffer goes here while it's in use.
+
+static struct
+{
+	IDirect3DSurface9 *color;
+	IDirect3DSurface9 *depth;
+	int32 width, height;
+	int32 fbWidth, fbHeight;	// size of the frame buffer it's used instead of
+	bool32 active;
+} sceneBuffer;
+
+static void
+releaseSceneBuffer(void)
+{
+	if(sceneBuffer.color)
+		sceneBuffer.color->Release();
+	if(sceneBuffer.depth)
+		sceneBuffer.depth->Release();
+	sceneBuffer.color = nil;
+	sceneBuffer.depth = nil;
+}
+
+static bool32
+createSceneBuffer(void)
+{
+	const D3DPRESENT_PARAMETERS &pp = d3d9Globals.present;
+	if(FAILED(d3ddevice->CreateRenderTarget(sceneBuffer.width, sceneBuffer.height, pp.BackBufferFormat,
+			pp.MultiSampleType, pp.MultiSampleQuality, FALSE, &sceneBuffer.color, nil)) ||
+	   FAILED(d3ddevice->CreateDepthStencilSurface(sceneBuffer.width, sceneBuffer.height, pp.AutoDepthStencilFormat,
+			pp.MultiSampleType, pp.MultiSampleQuality, FALSE, &sceneBuffer.depth, nil))){
+		releaseSceneBuffer();
+		return 0;
+	}
+	return 1;
+}
+
+bool32
+beginSceneBuffer(Camera *cam, int32 width, int32 height)
+{
+	Raster *fbuf = cam->frameBuffer->parent;
+	assert(!sceneBuffer.active);
+	assert(fbuf->type == Raster::CAMERA);
+	if(sceneBuffer.color == nil || sceneBuffer.width != width || sceneBuffer.height != height){
+		freeSceneBuffer();
+		if((uint32)width > d3d9Globals.caps.MaxTextureWidth || (uint32)height > d3d9Globals.caps.MaxTextureHeight)
+			return 0;
+		sceneBuffer.width = width;
+		sceneBuffer.height = height;
+		if(!createSceneBuffer())
+			return 0;
+	}
+	sceneBuffer.fbWidth = fbuf->width;
+	sceneBuffer.fbHeight = fbuf->height;
+	sceneBuffer.active = 1;
+	return 1;
+}
+
+bool32
+copySceneBuffer(Raster *dst)
+{
+	IDirect3DSurface9 *surf;
+	HRESULT hr;
+	D3dRaster *natdst = GETD3DRASTEREXT(dst);
+	assert(dst->type == Raster::CAMERATEXTURE);
+	if(!sceneBuffer.active || natdst->texture == nil)
+		return 0;
+	assert(dst->width == sceneBuffer.width && dst->height == sceneBuffer.height);
+	((IDirect3DTexture9*)natdst->texture)->GetSurfaceLevel(0, &surf);
+	hr = d3ddevice->StretchRect(sceneBuffer.color, nil, surf, nil, D3DTEXF_NONE);
+	surf->Release();
+	return SUCCEEDED(hr);
+}
+
 // Camera
 
 static void
@@ -949,6 +1022,11 @@ setRenderSurfaces(Camera *cam)
 
 		D3dRaster *natras = GETD3DRASTEREXT(fbuf);
 		assert(fbuf->type == Raster::CAMERA || fbuf->type == Raster::CAMERATEXTURE);
+		if(sceneBuffer.active && fbuf->type == Raster::CAMERA){
+			setRenderTarget(0, sceneBuffer.color);
+			setDepthSurface(sceneBuffer.depth);
+			return;
+		}
 		if(natras->texture == nil)
 			setRenderTarget(0, d3d9Globals.defaultRenderTarget);
 		else{
@@ -991,8 +1069,34 @@ setViewport(Raster *fb)
 	vp.Y = fb->offsetY;
 	vp.Width = fb->width;
 	vp.Height = fb->height;
+	if(sceneBuffer.active && fb->parent->type == Raster::CAMERA){
+		vp.X = vp.X*sceneBuffer.width/sceneBuffer.fbWidth;
+		vp.Y = vp.Y*sceneBuffer.height/sceneBuffer.fbHeight;
+		vp.Width = vp.Width*sceneBuffer.width/sceneBuffer.fbWidth;
+		vp.Height = vp.Height*sceneBuffer.height/sceneBuffer.fbHeight;
+	}
 	d3ddevice->SetViewport(&vp);
 }
+
+void
+endSceneBuffer(Camera *cam)
+{
+	if(!sceneBuffer.active)
+		return;
+	sceneBuffer.active = 0;
+	setRenderSurfaces(cam);
+	setViewport(cam->frameBuffer);
+}
+
+void
+freeSceneBuffer(void)
+{
+	assert(!sceneBuffer.active);
+	releaseSceneBuffer();
+	sceneBuffer.width = 0;
+	sceneBuffer.height = 0;
+}
+
 // Manage video memory
 
 void
@@ -1204,6 +1308,7 @@ releaseVideoMemory(void)
 		setRenderTarget(i, nil);
 	setDepthSurface(d3d9Globals.defaultDepthSurf);
 
+	releaseSceneBuffer();
 	releaseVidmemRasters();
 	releaseDynamicVBs();
 	releaseDynamicIBs();
@@ -1224,6 +1329,9 @@ restoreVideoMemory(void)
 	recreateDynamicVBs();
 	// important that we get all raster back before restoring state
 	recreateVidmemRasters();
+	// Can be in use when the window was resized. Otherwise it's made again when it's needed.
+	if(sceneBuffer.active && !createSceneBuffer())
+		sceneBuffer.active = 0;
 
 	restoreD3d9Device();
 

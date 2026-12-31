@@ -1193,6 +1193,121 @@ flushCache(void)
 	flushUniforms();
 }
 
+// Scene buffer. Everything that's drawn to the frame buffer goes here while it's in use.
+
+static struct
+{
+	uint32 fbo;
+	uint32 color, depth;	// renderbuffers
+	int32 width, height;
+	bool32 multisampled;
+	bool32 active;
+} sceneBuffer;
+
+static Rect getFramebufferRect(Raster *frameBuffer);
+static void setViewport(Raster *frameBuffer);
+
+static uint32
+createSceneRenderbuffer(uint32 format, int32 samples)
+{
+	uint32 rb;
+	glGenRenderbuffers(1, &rb);
+	glBindRenderbuffer(GL_RENDERBUFFER, rb);
+	if(samples > 1)
+		glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, format, sceneBuffer.width, sceneBuffer.height);
+	else
+		glRenderbufferStorage(GL_RENDERBUFFER, format, sceneBuffer.width, sceneBuffer.height);
+	glBindRenderbuffer(GL_RENDERBUFFER, 0);
+	return rb;
+}
+
+static bool32
+createSceneBuffer(void)
+{
+	GLint samples = 0;
+	bool32 complete;
+
+	// Older versions can't multisample these
+	if(gl3Caps.glversion >= 30 && glGlobals.numSamples > 1){
+		glGetIntegerv(GL_MAX_SAMPLES, &samples);
+		if(samples > (GLint)glGlobals.numSamples)
+			samples = glGlobals.numSamples;
+	}
+	sceneBuffer.multisampled = samples > 1;
+	sceneBuffer.color = createSceneRenderbuffer(GL_RGBA8, samples);
+	sceneBuffer.depth = createSceneRenderbuffer(GL_DEPTH24_STENCIL8, samples);
+
+	glGenFramebuffers(1, &sceneBuffer.fbo);
+	bindFramebuffer(sceneBuffer.fbo);
+	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, sceneBuffer.color);
+	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, sceneBuffer.depth);
+	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, sceneBuffer.depth);
+	complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+	bindFramebuffer(0);
+	return complete;
+}
+
+bool32
+beginSceneBuffer(Camera *cam, int32 width, int32 height)
+{
+	assert(!sceneBuffer.active);
+	assert(cam->frameBuffer->parent->type == Raster::CAMERA);
+	if(sceneBuffer.fbo == 0 || sceneBuffer.width != width || sceneBuffer.height != height){
+		GLint maxRenderbuffer, maxTexture;
+		freeSceneBuffer();
+		glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &maxRenderbuffer);
+		glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTexture);
+		if(width > maxRenderbuffer || height > maxRenderbuffer || width > maxTexture || height > maxTexture)
+			return 0;
+		sceneBuffer.width = width;
+		sceneBuffer.height = height;
+		if(!createSceneBuffer()){
+			freeSceneBuffer();
+			return 0;
+		}
+	}
+	sceneBuffer.active = 1;
+	return 1;
+}
+
+bool32
+copySceneBuffer(Raster *dst)
+{
+	Gl3Raster *natdst = PLUGINOFFSET(Gl3Raster, dst, nativeRasterOffset);
+	assert(dst->type == Raster::CAMERATEXTURE);
+	if(!sceneBuffer.active)
+		return 0;
+	assert(dst->width == sceneBuffer.width && dst->height == sceneBuffer.height);
+	bindFramebuffer(sceneBuffer.fbo);
+	if(sceneBuffer.multisampled){
+		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, natdst->fbo);
+		glBlitFramebuffer(0, 0, dst->width, dst->height, 0, 0, dst->width, dst->height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+		glBindFramebuffer(GL_FRAMEBUFFER, sceneBuffer.fbo);
+	}else{
+		setActiveTexture(0);
+		glBindTexture(GL_TEXTURE_2D, natdst->texid);
+		glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, dst->width, dst->height);
+		glBindTexture(GL_TEXTURE_2D, boundTexture[0]);
+	}
+	return 1;
+}
+
+void
+freeSceneBuffer(void)
+{
+	assert(!sceneBuffer.active);
+	if(sceneBuffer.fbo){
+		if(currentFramebuffer == sceneBuffer.fbo)
+			bindFramebuffer(0);
+		glDeleteFramebuffers(1, &sceneBuffer.fbo);
+	}
+	if(sceneBuffer.color)
+		glDeleteRenderbuffers(1, &sceneBuffer.color);
+	if(sceneBuffer.depth)
+		glDeleteRenderbuffers(1, &sceneBuffer.depth);
+	memset(&sceneBuffer, 0, sizeof(sceneBuffer));
+}
+
 static void
 setFrameBuffer(Camera *cam)
 {
@@ -1203,9 +1318,10 @@ setFrameBuffer(Camera *cam)
 	Gl3Raster *natfb = PLUGINOFFSET(Gl3Raster, fbuf, nativeRasterOffset);
 	Gl3Raster *natzb = PLUGINOFFSET(Gl3Raster, zbuf, nativeRasterOffset);
 	assert(fbuf->type == Raster::CAMERA || fbuf->type == Raster::CAMERATEXTURE);
+	uint32 fbo = sceneBuffer.active && fbuf->type == Raster::CAMERA ? sceneBuffer.fbo : natfb->fbo;
 
 	// Have to make sure depth buffer is attached to FB's fbo
-	bindFramebuffer(natfb->fbo);
+	bindFramebuffer(fbo);
 	if(zbuf){
 		if(natfb->fboMate == zbuf){
 			// all good
@@ -1217,7 +1333,7 @@ setFrameBuffer(Camera *cam)
 				if(oldfb->fbo){
 					bindFramebuffer(oldfb->fbo);
 					glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
-					bindFramebuffer(natfb->fbo);
+					bindFramebuffer(fbo);
 				}
 				oldfb->fboMate = nil;
 			}
@@ -1257,6 +1373,8 @@ getFramebufferRect(Raster *frameBuffer)
 	}
 	r.x = 0;
 	r.y = 0;
+	int32 w = r.w;
+	int32 h = r.h;
 
 	// Got a subraster
 	if(frameBuffer != fb){
@@ -1265,6 +1383,13 @@ getFramebufferRect(Raster *frameBuffer)
 		r.y = r.h - frameBuffer->height - frameBuffer->offsetY;
 		r.w = frameBuffer->width;
 		r.h = frameBuffer->height;
+	}
+
+	if(sceneBuffer.active && fb->type == Raster::CAMERA){
+		r.x = r.x*sceneBuffer.width/w;
+		r.y = r.y*sceneBuffer.height/h;
+		r.w = r.w*sceneBuffer.width/w;
+		r.h = r.h*sceneBuffer.height/h;
 	}
 
 	return r;
@@ -1282,6 +1407,16 @@ setViewport(Raster *frameBuffer)
 		glGlobals.presentOffX = r.x;
 		glGlobals.presentOffY = r.y;
 	}
+}
+
+void
+endSceneBuffer(Camera *cam)
+{
+	if(!sceneBuffer.active)
+		return;
+	sceneBuffer.active = 0;
+	setFrameBuffer(cam);
+	setViewport(cam->frameBuffer);
 }
 
 static void
@@ -2320,6 +2455,9 @@ resetOpenGL(void)
 #endif
 
 	currentFramebuffer = 0;
+	sceneBuffer.fbo = 0;	// was only in the old context
+	sceneBuffer.active = 0;
+	freeSceneBuffer();
 	recreateFbos();
 
 	for(i = 0; i < MAXNUMSTAGES; i++){
@@ -2341,6 +2479,9 @@ resetOpenGL(void)
 static int
 termOpenGL(void)
 {
+	sceneBuffer.active = 0;
+	freeSceneBuffer();
+
 	closeIm3D();
 	closeIm2D();
 

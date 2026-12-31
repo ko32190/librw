@@ -320,6 +320,18 @@ void setIndices(void *indexBuffer);
 void setStreamSource(int n, void *buffer, uint32 offset, uint32 stride);
 void setVertexDeclaration(void *declaration);
 
+#ifdef RW_D3D9
+// The scene buffer replaces the frame buffer between begin and end, and can have another size.
+// Cameras and im2d don't notice: they still use the size of the frame buffer.
+// It has the same multisampling as the frame buffer.
+// begin returns 0 if it can't be made, the frame buffer is used as usual then
+bool32 beginSceneBuffer(Camera *cam, int32 width, int32 height);
+// dst has to be a camera texture of the same size
+bool32 copySceneBuffer(Raster *dst);
+void endSceneBuffer(Camera *cam);
+void freeSceneBuffer(void);
+#endif
+
 void *createVertexShader(void *csosrc);
 void *createPixelShader(void *csosrc);
 void destroyVertexShader(void *shader);
